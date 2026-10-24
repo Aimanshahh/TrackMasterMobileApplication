@@ -1,0 +1,331 @@
+import 'dart:developer';
+import 'dart:ui';
+
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:track_master/prefs/shared_preference_service.dart';
+import 'package:track_master/providers/drawer_provider.dart';
+import 'package:track_master/providers/fuel_rate_provider.dart';
+import 'package:track_master/providers/nav_bar_provider.dart';
+import 'package:track_master/providers/profile_provider.dart';
+import 'package:track_master/providers/sign_in_provider.dart';
+import 'package:track_master/providers/sign_up_provider.dart';
+import 'package:track_master/providers/auth_provider.dart';
+import 'package:track_master/providers/splash_provider.dart';
+import 'package:track_master/providers/vehicles_provider.dart';
+import 'package:track_master/providers/settings_provider.dart';
+import 'package:track_master/providers/location_provider.dart';
+import 'package:track_master/providers/commands_provider.dart';
+import 'package:track_master/providers/alerts_provider.dart';
+import 'package:track_master/providers/report_provider.dart';
+import 'package:track_master/providers/fuel_summary_provider.dart';
+import 'package:track_master/providers/share_location_provider.dart';
+import 'package:track_master/providers/parking_guard_provider.dart';
+import 'package:track_master/providers/playback_provider.dart';
+import 'package:track_master/providers/alerts_management_provider.dart';
+import 'package:track_master/providers/fuel_price_provider.dart';
+import 'package:track_master/providers/complaint_provider.dart';
+import 'package:track_master/providers/buy_tracker_provider.dart';
+import 'package:track_master/screens/splash/screen.dart';
+import 'package:track_master/services/background_service_manager.dart';
+import 'package:track_master/navigations/nav.dart';
+import 'package:track_master/constants/app_colors.dart';
+import 'package:track_master/utils/size_config.dart';
+import 'package:track_master/themes/app_theme.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:track_master/config/firebase_options.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+
+/// Top-level background message handler for FCM notifications.
+/// This runs in a SEPARATE DART ISOLATE when the app is closed/backgrounded.
+///
+/// IMPORTANT CONSTRAINTS for background isolates:
+///   1. Must be a top-level function (not a class method).
+///   2. @pragma('vm:entry-point') is REQUIRED.
+///   3. Firebase MUST be initialized FIRST before any other operation.
+///   4. TTS is NOT done here — TTS requires audio focus and an active engine
+///      context, which are NOT available in a cold isolate. The persistent
+///      BackgroundServiceManager foreground service (if running) handles TTS.
+///   5. Keep this function as LEAN as possible — Android will kill the isolate
+///      as soon as the Future completes, so long-running operations will be cut off.
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  log('[FCM Background] MESSAGE RECEIVED: ${message.messageId}');
+  // Step 1: Initialize Flutter bindings (required in background isolate)
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+
+  // Step 2: Initialize Firebase FIRST — everything else depends on it.
+  // Guard with apps.isEmpty so a hot-restart or duplicate isolate spawn
+  // does not throw [core/duplicate-app].
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform);
+    }
+  } catch (e) {
+    log('[FCM Background] Firebase init error: $e');
+  }
+
+  // Step 3: Read user settings from SharedPreferences
+  SharedPreferences prefs;
+  try {
+    prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+  } catch (e) {
+    log('[FCM Background] SharedPreferences init error: $e');
+    return;
+  }
+
+  bool getBool(String key, bool def) {
+    final val = prefs.get(key);
+    if (val is bool) return val;
+    if (val is String) return val.toLowerCase() == 'true';
+    return def;
+  }
+
+  final bool notificationsEnabled =
+      getBool('settings_notifications_enabled', true);
+  if (!notificationsEnabled) {
+    log('[FCM Background] Notifications disabled — skipping.');
+    return;
+  }
+
+  final bool soundEnabled = getBool('settings_sound_enabled', true);
+  final bool vibrateEnabled = getBool('settings_vibrate_enabled', true);
+
+  // Step 4: Extract notification content
+  final notification = message.notification;
+  final data = message.data;
+  final String title = notification?.title ?? data['title'] ?? 'Vehicle Alert';
+  final String body =
+      notification?.body ?? data['body'] ?? 'New alert received';
+
+  // Step 5: Show the local notification using the STABLE registered channel ID.
+  // Using 'vehicle_events_channel' which is pre-registered in:
+  //   - AndroidManifest.xml (default_notification_channel_id meta-data)
+  //   - main() via createNotificationChannel()
+  //   - BackgroundServiceManager.initialize()
+  // A mismatched or dynamic channel ID causes Android to silently drop notifications.
+  try {
+    final FlutterLocalNotificationsPlugin plugin =
+        FlutterLocalNotificationsPlugin();
+
+    const AndroidInitializationSettings androidInit =
+        AndroidInitializationSettings('@mipmap/ic_launcher');
+    await plugin.initialize(
+      const InitializationSettings(android: androidInit),
+    );
+
+    final AndroidNotificationDetails androidDetails =
+        AndroidNotificationDetails(
+      'vehicle_events_channel',
+      'Vehicle Alerts',
+      channelDescription: 'Real-time vehicle alert notifications',
+      importance: Importance.max,
+      priority: Priority.high,
+      playSound: soundEnabled,
+      enableVibration: vibrateEnabled,
+      fullScreenIntent: false,
+      ticker: title,
+    );
+
+    await plugin.show(
+      DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      title,
+      body,
+      NotificationDetails(
+        android: androidDetails,
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
+      ),
+    );
+    log('[FCM Background] Notification displayed: $title');
+  } catch (e) {
+    log('[FCM Background] Notification show failed: $e');
+  }
+
+  // Play background TTS for FCM notifications
+  final bool voiceAssistanceEnabled =
+      getBool('settings_voice_assistance_enabled', true);
+  log('[FCM Background] Voice assistance enabled: $voiceAssistanceEnabled');
+  if (voiceAssistanceEnabled) {
+    try {
+      final FlutterTts tts = FlutterTts();
+      try {
+        await tts.setEngine("com.google.android.tts");
+      } catch (_) {}
+      await tts.setLanguage("en-US");
+      await tts.setPitch(1.0);
+      await tts.setSpeechRate(0.5);
+      await tts.setVolume(1.0);
+      await tts.awaitSpeakCompletion(true);
+      final String speakText = "$title. $body";
+      log('[FCM Background] Speaking TTS: $speakText');
+      final result = await tts.speak(speakText);
+      log('[FCM Background] TTS speak result: $result');
+    } catch (e) {
+      log('[FCM Background] TTS failed: $e');
+    }
+  } else {
+    log('[FCM Background] TTS voice assistance is disabled in preferences.');
+  }
+}
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  log('[FirebaseInit] Initializing Firebase...');
+  try {
+    // Guard: only initialize if no app is registered yet.
+    // Hot-restart / background isolates can leave a stale [DEFAULT] app,
+    // causing [core/duplicate-app] on the second call.
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+      log('[FirebaseInit] Firebase initialized successfully.');
+    } else {
+      log('[FirebaseInit] Firebase already initialized — skipping.');
+    }
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+
+    // Register Default Notification Channel for Background FCM Notifications
+    final FlutterLocalNotificationsPlugin localNotificationsPlugin =
+        FlutterLocalNotificationsPlugin();
+    const AndroidInitializationSettings initializationSettingsAndroid =
+        AndroidInitializationSettings('@mipmap/ic_launcher');
+    const InitializationSettings initSettings = InitializationSettings(
+      android: initializationSettingsAndroid,
+    );
+    await localNotificationsPlugin.initialize(initSettings);
+
+    final androidPlugin =
+        localNotificationsPlugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+    if (androidPlugin != null) {
+      const AndroidNotificationChannel channel = AndroidNotificationChannel(
+        'vehicle_events_channel', // Matches AndroidManifest default channel ID
+        'Vehicle Alerts',
+        description: 'Real-time vehicle alert notifications',
+        importance: Importance.max,
+        playSound: true,
+        enableVibration: true,
+      );
+      await androidPlugin.createNotificationChannel(channel);
+      log('[FirebaseInit] Default notification channel created.');
+    }
+  } catch (e) {
+    log('[FirebaseInit] Firebase initialization failed/channel registration failed: $e');
+  }
+
+  await SharedPreferenceService.instance.init();
+  await BackgroundServiceManager.initialize();
+  await EasyLocalization.ensureInitialized();
+
+  // Determine start locale from persisted settings
+  final String savedLang =
+      SharedPreferenceService.instance.getSelectedLanguage();
+  final Locale startLocale = _langToLocale(savedLang);
+
+  runApp(
+    EasyLocalization(
+      supportedLocales: const [
+        Locale('en'),
+        Locale('ur'),
+        Locale('ps'),
+        Locale('pa'),
+      ],
+      path: 'assets/translations',
+      fallbackLocale: const Locale('en'),
+      startLocale: startLocale,
+      child: const MyApp(),
+    ),
+  );
+}
+
+/// Maps a stored language name to its [Locale].
+Locale _langToLocale(String lang) {
+  switch (lang.toLowerCase()) {
+    case 'urdu':
+      return const Locale('ur');
+    case 'pashto':
+    case 'pushto':
+      return const Locale('ps');
+    case 'punjabi':
+      return const Locale('pa');
+    case 'english':
+    default:
+      return const Locale('en');
+  }
+}
+
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Nav.key = GlobalKey<NavigatorState>();
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => DrawerProvider()),
+        ChangeNotifierProvider(create: (_) => FuelRateProvider()),
+        ChangeNotifierProvider(create: (_) => ProfileProvider()),
+        ChangeNotifierProvider(create: (_) => SignInProvider()),
+        ChangeNotifierProvider(create: (_) => SignUpProvider()),
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(create: (_) => SplashProvider()),
+        ChangeNotifierProvider(create: (_) => VehiclesProvider()),
+        ChangeNotifierProvider(create: (_) => FuelPriceProvider()),
+        ChangeNotifierProvider(create: (_) => NavBarProvider()),
+        ChangeNotifierProvider(create: (_) => SettingsProvider()),
+        ChangeNotifierProvider(create: (_) => LocationProvider()),
+        ChangeNotifierProvider(create: (_) => CommandsProvider()),
+        ChangeNotifierProvider(
+          create: (_) => AlertsProvider(),
+          lazy: false,
+        ),
+        ChangeNotifierProvider(create: (_) => ReportProvider()),
+        ChangeNotifierProvider(create: (_) => FuelSummaryProvider()),
+        ChangeNotifierProvider(create: (_) => ShareLocationProvider()),
+        ChangeNotifierProvider(create: (_) => ParkingGuardProvider()),
+        ChangeNotifierProvider(create: (_) => PlaybackProvider()),
+        ChangeNotifierProvider(create: (_) => AlertsManagementProvider()),
+        ChangeNotifierProvider(create: (_) => ComplaintProvider()),
+        ChangeNotifierProvider(create: (_) => BuyTrackerProvider()),
+      ],
+      child: MaterialApp(
+        key: ValueKey(context.locale.toString()),
+        navigatorKey: Nav.key,
+        color: AppColors.kWhite,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.system,
+        localizationsDelegates: context.localizationDelegates,
+        supportedLocales: context.supportedLocales,
+        locale: context.locale,
+        builder: (context, child) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              return OrientationBuilder(
+                builder: (context, orientation) {
+                  SizeConfig().init(constraints, orientation);
+                  return child!;
+                },
+              );
+            },
+          );
+        },
+        home: const SplashScreen(),
+      ),
+    );
+  }
+}
