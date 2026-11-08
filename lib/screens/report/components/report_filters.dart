@@ -1,7 +1,6 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart';
 import 'package:track_master/constants/app_colors.dart';
 import 'package:track_master/models/devices/device_model.dart';
 import 'package:track_master/providers/report_provider.dart';
@@ -144,13 +143,18 @@ class _ReportFiltersState extends State<ReportFilters> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  formattedStart,
-                                  style: const TextStyle(
-                                    color: AppColors.kBlack,
-                                    fontSize: 13,
+                                Expanded(
+                                  child: Text(
+                                    formattedStart,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: AppColors.kBlack,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 4),
                                 const Icon(
                                   Icons.calendar_month_outlined,
                                   size: 18,
@@ -199,13 +203,18 @@ class _ReportFiltersState extends State<ReportFilters> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  formattedEnd,
-                                  style: const TextStyle(
-                                    color: AppColors.kBlack,
-                                    fontSize: 13,
+                                Expanded(
+                                  child: Text(
+                                    formattedEnd,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: AppColors.kBlack,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 4),
                                 const Icon(
                                   Icons.calendar_month_outlined,
                                   size: 18,

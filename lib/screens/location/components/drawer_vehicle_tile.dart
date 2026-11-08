@@ -108,8 +108,11 @@ class DrawerVehicleTile extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            displayName,
-                            style: TextStyle(
+                              displayName,
+                               maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              softWrap: false,
+                               style: TextStyle(
                               fontSize: Spacing.font(1.55),
                               fontWeight: FontWeight.w700,
                               color: isSelected

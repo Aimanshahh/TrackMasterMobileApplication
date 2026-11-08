@@ -8,8 +8,13 @@ class GenerateReportResponseModel {
   });
 
   factory GenerateReportResponseModel.fromMap(Map<String, dynamic> map) {
+    final dynamic rawStatus = map['status'];
+    final int status = rawStatus is num
+        ? rawStatus.toInt()
+        : int.tryParse(rawStatus?.toString() ?? '') ?? 0;
+
     return GenerateReportResponseModel(
-      status: map['status'] as int? ?? 0,
+      status: status,
       url: (map['url'] ?? '').toString(),
     );
   }

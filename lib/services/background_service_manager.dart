@@ -24,7 +24,7 @@ class BackgroundServiceManager {
   // EXISTING EVENT SERVICE
   // ============================================================
 
-  static const String _apiBaseUrl = 'http://45.84.138.70/api';
+  static const String _apiBaseUrl = 'http://45.85.147.132/api';
 
   static const String _foregroundChannelId = 'vehicle_service_foreground';
 

@@ -6,12 +6,6 @@ import 'package:track_master/services/api_service.dart';
 import 'package:track_master/utils/app_exception.dart';
 
 /// Handles all device/vehicle API calls.
-///
-/// Rules:
-///  - Uses [ApiService] exclusively — never imports Dio.
-///  - Returns typedus models only — never raw Maps or JSON.
-///  - Reads [user_api_hash] from [SharedPreferenceService] — never hardcodes.
-///  - Contains zero business logic, zero UI logic, zero state management.
 class VehicleService {
   VehicleService._();
 
@@ -19,10 +13,6 @@ class VehicleService {
 
   // ─── Get Devices ──────────────────────────────────────────────────────────
 
-  /// GET [ApiConstants.getDevices]
-  ///
-  /// Returns a [List<DeviceModel>] on success.
-  /// Throws [AppException] on any failure (propagated from [ApiService]).
   Future<List<DeviceModel>> getDevices() async {
     final String? hash = SharedPreferenceService.instance.getApiHash();
 
@@ -207,7 +197,7 @@ class VehicleService {
       }
     }
 
-    // Determine the raw devices array length for logging (total count of devices before model mapping)
+    // Determine the raw devices array length for logging
     int devicesArrayLength = 0;
     if (raw is List) {
       bool hasNested = false;
@@ -245,22 +235,33 @@ class VehicleService {
       }
     }
 
-    // log('================ DEBUG LOGS ================');
-    // log('User API Hash        : $hash');
-    // log('Request URL          : ${ApiConstants.baseUrl}${ApiConstants.getDevices}?user_api_hash=$hash');
-    // log('Status Code          : 200');
-    // log('Raw Response         : $raw');
-    // log('Devices Array Length : $devicesArrayLength');
-    // log('Parsed Device Count  : ${devices.length}');
-    // log('============================================');
-
     return devices;
   }
 
   List<DeviceModel> _parseList(List<dynamic> list) {
     return list
         .whereType<Map>()
-        .map((e) => DeviceModel.fromMap(e.cast<String, dynamic>()))
+        .map((e) {
+          try {
+            return DeviceModel.fromMap(e.cast<String, dynamic>());
+          } catch (err, stack) {
+            // FIX: Prevent hiding vehicles. Return a fallback model if parsing fails.
+            log('CRITICAL: Failed to parse device JSON. Error: $err\n$stack');
+            final map = e.cast<String, dynamic>();
+            
+            // Try to extract at least the ID and Name so it still shows in the list
+            final int? parsedId = map['id'] is int 
+                ? map['id'] 
+                : int.tryParse(map['id']?.toString() ?? '');
+                
+            return DeviceModel(
+              id: parsedId,
+              name: map['name']?.toString() ?? 'Unknown Vehicle',
+              online: map['online']?.toString() ?? 'offline',
+              isLocked: false,
+            );
+          }
+        })
         .toList();
   }
 

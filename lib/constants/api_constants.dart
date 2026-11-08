@@ -8,10 +8,10 @@ class ApiConstants {
   ApiConstants._();
 
   // ─── Base ──────────────────────────────────────────────────────────────────
-  static const String baseUrl = 'http://45.84.138.70/api';
+  static const String baseUrl = 'http://45.85.147.132/api';
 
   // ─── Auth ──────────────────────────────────────────────────────────────────
-  static const String login = '/login';
+  static const String login = '/signin';
   static const String register = '/register';
 
   // ─── Devices ───────────────────────────────────────────────────────────────
@@ -39,7 +39,7 @@ class ApiConstants {
   static const String destroyAlert = '/destroy_alert';
 
   // ─── Fuel Prices ───────────────────────────────────────────────────────────
-  static const String fuelPrices = '/fuel-prices';
+static const String fuelPrices = '/fuel-prices';
 
   // ─── Google Directions (Feature 3: phone → vehicle route) ─────────────────
   // Reuses the SAME key already in AndroidManifest.xml for the Maps SDK —

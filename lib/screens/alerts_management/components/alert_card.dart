@@ -106,7 +106,7 @@ class AlertCard extends StatelessWidget {
                     scale: 0.8,
                     child: Switch(
                       value: alertRule.active,
-                      activeColor: AppColors.kWhite,
+                      activeThumbColor: AppColors.kWhite,
                       activeTrackColor: AppColors.kPrimary,
                       onChanged: (value) async {
                         if (alertRule.id != null) {
@@ -147,12 +147,16 @@ class AlertCard extends StatelessWidget {
               const Icon(Icons.desktop_windows_rounded,
                   size: 16, color: AppColors.kgreydark),
               const SizedBox(width: 8),
-              Text(
-                devicesText,
-                style: const TextStyle(
-                  color: AppColors.kborderGrey,
-                  fontSize: 12,
-                  fontFamily: 'Mulish',
+              Expanded(
+                child: Text(
+                  devicesText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.kborderGrey,
+                    fontSize: 12,
+                    fontFamily: 'Mulish',
+                  ),
                 ),
               ),
             ],
@@ -181,12 +185,16 @@ class AlertCard extends StatelessWidget {
               const Icon(Icons.access_time,
                   size: 14, color: AppColors.kgreydark),
               const SizedBox(width: 8),
-              Text(
-                "${'alerts_management.created_label'.tr()} ${AppFormatter.formatDeviceTime(event.time ?? event.createdAt)}",
-                style: const TextStyle(
-                  color: AppColors.kgreydark,
-                  fontSize: 10,
-                  fontFamily: 'Mulish',
+              Expanded(
+                child: Text(
+                  "${'alerts_management.created_label'.tr()} ${AppFormatter.formatDeviceTime(event.time ?? event.createdAt)}",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.kgreydark,
+                    fontSize: 10,
+                    fontFamily: 'Mulish',
+                  ),
                 ),
               ),
             ],
@@ -228,7 +236,8 @@ class AlertCard extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.edit, color: AppColors.skyBlueColor, size: 14),
+                      const Icon(Icons.edit,
+                          color: AppColors.skyBlueColor, size: 14),
                       const SizedBox(width: 4),
                       Text(
                         "alerts_management.edit".tr(),
@@ -255,7 +264,8 @@ class AlertCard extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.delete, color: AppColors.kPrimary, size: 14),
+                      const Icon(Icons.delete,
+                          color: AppColors.kPrimary, size: 14),
                       const SizedBox(width: 4),
                       Text(
                         "alerts_management.delete".tr(),

@@ -13,8 +13,6 @@ class FuelService {
 
   static final FuelService instance = FuelService._();
 
-  /// Generates the General Information report (type: 1) on the server,
-  /// downloads the generated HTML report in parallel batches, and parses the vehicle fuel metrics.
   Future<FuelSummaryResponse> getFuelSummary({
     required List<DeviceModel> devices,
     required String dateFrom,
@@ -100,6 +98,9 @@ class FuelService {
     final List<int> deviceIds = batchDevices.map((d) => d.id!).toList();
 
     try {
+      AppLogger.i('==== FUEL DEBUG: Requesting generateReport ====');
+      AppLogger.i('URL: ${ApiConstants.baseUrl}${ApiConstants.generateReport}');
+      
       // 1. Generate general information report (type: 1) on the server with extended timeout
       final Map<String, dynamic> response = await ApiService.instance.post(
         ApiConstants.generateReport,
@@ -122,6 +123,9 @@ class FuelService {
         },
       );
 
+      AppLogger.i('==== FUEL DEBUG: Response from generateReport ====');
+      AppLogger.i('$response');
+
       final String? downloadUrl = response['url'];
       if (downloadUrl == null || downloadUrl.isEmpty) {
         throw const AppException('Report generation returned no download URL.');
@@ -130,12 +134,20 @@ class FuelService {
       // 2. Fetch the HTML content using relative path with ApiService and extended timeout
       final String relativePath =
           downloadUrl.replaceFirst(ApiConstants.baseUrl, '');
+          
+      AppLogger.i('==== FUEL DEBUG: Downloading HTML ====');
+      AppLogger.i('Original URL: $downloadUrl');
+      AppLogger.i('Relative Path being called: $relativePath');
+
       final dynamic htmlData = await ApiService.instance.getRaw(
         relativePath,
         options: Options(
           receiveTimeout: const Duration(seconds: 45),
         ),
       );
+      
+      AppLogger.i('==== FUEL DEBUG: HTML Downloaded Successfully ====');
+      
       final String html = htmlData?.toString() ?? '';
 
       // 3. Parse the HTML content

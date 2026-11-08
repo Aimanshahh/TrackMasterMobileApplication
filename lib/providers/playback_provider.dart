@@ -41,6 +41,10 @@ class PlaybackProvider extends ChangeNotifier {
   BitmapDescriptor? get startIcon => _startIcon;
   BitmapDescriptor? _endIcon;
   BitmapDescriptor? get endIcon => _endIcon;
+  BitmapDescriptor? _stopIcon;
+  Set<Marker> _stopMarkers = <Marker>{};
+  List<_StopWindow> _stopWindows = const [];
+  final Map<int, DateTime?> _pointTimeCache = {};
 
   final ValueNotifier<PlaybackMapFrame> mapFrameListenable =
       ValueNotifier<PlaybackMapFrame>(PlaybackMapFrame.empty);
@@ -140,11 +144,13 @@ class PlaybackProvider extends ChangeNotifier {
   }
 
   Future<void> _loadRoutePins(int targetWidth) async {
-    if (_startIcon != null && _endIcon != null) return;
+    if (_startIcon != null && _endIcon != null && _stopIcon != null) return;
     try {
-      _startIcon =
+      _startIcon ??=
           await _createPin('S', AppColors.klightGreenColor, targetWidth);
-      _endIcon = await _createPin('E', AppColors.kPrimary, targetWidth);
+      _endIcon ??= await _createPin('E', AppColors.kPrimary, targetWidth);
+      _stopIcon ??= await _createPin('P', AppColors.kborderGrey, targetWidth);
+      _buildStopMarkers();
       _refreshMarkerListenable(); // update marker layer without full rebuild
       notifyListeners();
     } catch (e) {
@@ -332,10 +338,107 @@ class PlaybackProvider extends ChangeNotifier {
     return '$date $hour:$minute $period';
   }
 
+  // ─── Live time + stop awareness ───────────────────────────────────────────
+
+  DateTime? _parseTime(String raw) {
+    if (raw.isEmpty) return null;
+    try {
+      return AppFormatter.parseUtcToLocal(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  DateTime? _pointTime(int index) => _pointTimeCache.putIfAbsent(
+        index,
+        () => _parseTime(points[index].time),
+      );
+
+  /// Real timestamp of the point the marker is on right now.
+  DateTime? get currentPointTime =>
+      points.isEmpty ? null : _pointTime(currentIndex);
+
+  /// "Playing: 10/30/2026 3:37:12 PM" — follows the marker.
+  String get playingTimeLabel {
+    final t = currentPointTime;
+    if (t == null) return selectedDateTimeLabel; // fallback
+    return DateFormat('M/d/yyyy h:mm:ss a').format(t);
+  }
+
+  /// The stop the marker is currently inside, or null while moving.
+  PlaybackSegment? get currentStopSegment {
+    final t = currentPointTime;
+    if (t == null) return null;
+    for (final w in _stopWindows) {
+      if (!t.isBefore(w.start) && !t.isAfter(w.end)) return w.segment;
+    }
+    return null;
+  }
+
+  /// "Stopped 3:00 PM – 3:25 PM · 25min" while inside a stop, else null.
+  String? get currentStopLabel {
+    final t = currentPointTime;
+    if (t == null) return null;
+    for (final w in _stopWindows) {
+      if (!t.isBefore(w.start) && !t.isAfter(w.end)) {
+        final f = DateFormat('h:mm a');
+        return 'Stopped ${f.format(w.start)} – ${f.format(w.end)}'
+            '${w.segment.duration.isEmpty ? '' : ' · ${w.segment.duration}'}';
+      }
+    }
+    return null;
+  }
+
+  void _buildStopWindows() {
+    final list = <_StopWindow>[];
+    for (final s in _routeData.segments) {
+      if (s.type != 'P' || s.isMarkerOnly || s.points.isEmpty) continue;
+      final start = _parseTime(s.startTime);
+      if (start == null) continue;
+      var end = _parseTime(s.endTime);
+      if (end == null || !end.isAfter(start)) {
+        end = start.add(Duration(seconds: s.durationSeconds));
+      }
+      list.add(_StopWindow(s, start, end));
+    }
+    _stopWindows = list;
+    if (list.isNotEmpty && points.isNotEmpty) {
+      // Debug: confirm point times and stop times are in the same timezone.
+      log('PlaybackProvider: first point=${points.first.time} '
+          '| first stop start=${list.first.segment.startTime} '
+          'end=${list.first.segment.endTime}');
+    }
+    _buildStopMarkers();
+  }
+
+  void _buildStopMarkers() {
+    final f = DateFormat('h:mm a');
+    _stopMarkers = <Marker>{
+      for (int i = 0; i < _stopWindows.length; i++)
+        Marker(
+          markerId: MarkerId('stop_$i'),
+          position: LatLng(
+            _stopWindows[i].segment.points.first.lat,
+            _stopWindows[i].segment.points.first.lng,
+          ),
+          icon: _stopIcon ??
+              BitmapDescriptor.defaultMarkerWithHue(
+                  BitmapDescriptor.hueOrange),
+          anchor: const Offset(0.5, 0.5),
+          infoWindow: InfoWindow(
+            title:
+                'Stopped ${f.format(_stopWindows[i].start)} – ${f.format(_stopWindows[i].end)}',
+            snippet: _stopWindows[i].segment.duration,
+          ),
+        ),
+    };
+  }
+
   /// Current playback status label: "Stop" or "Moving".
   String get currentStatusLabel {
     final p = currentPoint;
     if (p == null) return 'Stop';
+    if (currentStopSegment != null) return 'Stop';
     return p.speed > 2.0 ? 'Moving' : 'Stop';
   }
 
@@ -581,6 +684,9 @@ class PlaybackProvider extends ChangeNotifier {
     _error = null;
     _routeData = PlaybackRouteData.empty;
     _currentAddressLabel = '--';
+    _stopWindows = const [];
+    _stopMarkers = <Marker>{};
+    _pointTimeCache.clear();
     notifyListeners();
 
 // CHANGED THE CAR SIZE FROM 32 TO 24 TO MATCH LIVE LOCATION ICON SIZE
@@ -592,6 +698,7 @@ class PlaybackProvider extends ChangeNotifier {
       );
       log('PlaybackProvider: loaded ${_routeData.points.length} points, '
           '${_routeData.segments.length} segments');
+      _buildStopWindows();
       _publishMapFrame();
       _resolveAddress(currentPoint, force: true);
       fitRouteBounds();
@@ -823,6 +930,7 @@ class PlaybackProvider extends ChangeNotifier {
   Set<Marker> _buildMarkerSet() {
     final frame = mapFrameListenable.value;
     return <Marker>{
+      ..._stopMarkers,
       if (startLatLng != null)
         Marker(
           markerId: const MarkerId('start'),
@@ -918,6 +1026,14 @@ class PlaybackProvider extends ChangeNotifier {
     markerListenable.dispose();
     super.dispose();
   }
+}
+
+/// A stop (parking segment) with parsed start/end times.
+class _StopWindow {
+  final PlaybackSegment segment;
+  final DateTime start;
+  final DateTime end;
+  const _StopWindow(this.segment, this.start, this.end);
 }
 
 // ─── Internal Bottom Sheet Widget ─────────────────────────────────────────────

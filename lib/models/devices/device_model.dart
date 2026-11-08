@@ -237,10 +237,40 @@ class DeviceModel {
   }
 
   factory DeviceModel.fromMap(Map<String, dynamic> map) {
-    // Extract and merge real-time tracking fields from root level if missing in device_data.
-    // We should ALWAYS overwrite/prefer the root level live tracking fields if they are present,
-    // to prevent the map coordinates, speed, time, and online status from remaining stuck
-    // on cached database records from `device_data`.
+    // ── FIX: Sanitize malformed fields to prevent List vs Map crashes ──
+    Map<String, dynamic>? _safeMap(dynamic v) {
+      if (v is Map) return Map<String, dynamic>.from(v);
+      return null; // Treat List or String as null
+    }
+
+    final Map<String, dynamic> sanitizedMap = Map<String, dynamic>.from(map);
+    
+    // Sanitize root fields
+    sanitizedMap['traccar'] = _safeMap(map['traccar']);
+    sanitizedMap['attributes'] = _safeMap(map['attributes']);
+    
+    // Sanitize device_data fields
+    final Map<String, dynamic>? safeDd = _safeMap(map['device_data']);
+    if (safeDd != null) {
+      safeDd['traccar'] = _safeMap(safeDd['traccar']);
+      safeDd['attributes'] = _safeMap(safeDd['attributes']);
+      
+      if (safeDd['traccar'] != null) {
+        safeDd['traccar']['attributes'] = _safeMap(safeDd['traccar']['attributes']);
+        safeDd['traccar']['parameters'] = _safeMap(safeDd['traccar']['parameters']);
+      }
+      sanitizedMap['device_data'] = safeDd;
+    }
+    
+    if (sanitizedMap['traccar'] != null) {
+      sanitizedMap['traccar']['attributes'] = _safeMap(sanitizedMap['traccar']['attributes']);
+      sanitizedMap['traccar']['parameters'] = _safeMap(sanitizedMap['traccar']['parameters']);
+    }
+
+    // Reassign map to the sanitized version for the rest of the parsing
+    map = sanitizedMap;
+    // ───────────────────────────────────────────────────────────────────
+
     final Map<String, dynamic> rawDeviceData = map['device_data'] is Map
         ? Map<String, dynamic>.from(map['device_data'] as Map)
         : <String, dynamic>{};
@@ -610,8 +640,7 @@ class DeviceModel {
               (map['icon'] as Map).cast<String, dynamic>(),
             )
           : null,
-      users: _parseUsers(map['users']),
-      tail: map['tail'] is Map
+          users: _parseUsers(map['users']),      tail: map['tail'] is Map
           ? TailModel.fromMap(
               (map['tail'] as Map).cast<String, dynamic>(),
             )
@@ -634,22 +663,21 @@ class DeviceModel {
     );
   }
 
-  static List<DeviceUserModel> _parseUsers(dynamic usersData) {
-    if (usersData is List) {
-      return usersData
-          .whereType<Map>()
-          .map((e) => DeviceUserModel.fromMap(e.cast<String, dynamic>()))
-          .toList();
-    }
-    if (usersData is Map) {
-      return usersData.values
-          .whereType<Map>()
-          .map((e) => DeviceUserModel.fromMap(e.cast<String, dynamic>()))
-          .toList();
-    }
-    return const [];
+static List<DeviceUserModel> _parseUsers(dynamic usersData) {
+  if (usersData is List) {
+    return usersData
+        .whereType<Map>()
+        .map((e) => DeviceUserModel.fromMap(e.cast<String, dynamic>()))
+        .toList();
   }
-
+  if (usersData is Map) {
+    return usersData.values
+        .whereType<Map>()
+        .map((e) => DeviceUserModel.fromMap(e.cast<String, dynamic>()))
+        .toList();
+  }
+  return const [];
+}
   Map<String, dynamic> toMap() {
     return <String, dynamic>{
       'id': id,

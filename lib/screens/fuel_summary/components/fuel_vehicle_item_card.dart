@@ -13,12 +13,22 @@ class FuelVehicleItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fuelConsumed = summary.fuelConsumed != null ? '${summary.fuelConsumed!.toStringAsFixed(1)} ${'fuel_summary.liters'.tr()}' : 'N/A';
-    final fuelAvg = summary.fuelAvg != null ? '${summary.fuelAvg!.toStringAsFixed(1)} ${'fuel_summary.liters'.tr()}/100${'fuel_summary.km'.tr()}' : 'N/A';
-    final fuelStart = summary.fuelStart != null ? '${summary.fuelStart!.toStringAsFixed(1)} ${'fuel_summary.liters'.tr()}' : 'N/A';
-    final fuelEnd = summary.fuelEnd != null ? '${summary.fuelEnd!.toStringAsFixed(1)} ${'fuel_summary.liters'.tr()}' : 'N/A';
-    final refuels = summary.refuelCount != null ? summary.refuelCount.toString() : 'N/A';
-    final thefts = summary.theftCount != null ? summary.theftCount.toString() : 'N/A';
+    final fuelConsumed = summary.fuelConsumed != null
+        ? '${summary.fuelConsumed!.toStringAsFixed(1)} ${'fuel_summary.liters'.tr()}'
+        : 'N/A';
+    final fuelAvg = summary.fuelAvg != null
+        ? '${summary.fuelAvg!.toStringAsFixed(1)} ${'fuel_summary.liters'.tr()}/100${'fuel_summary.km'.tr()}'
+        : 'N/A';
+    final fuelStart = summary.fuelStart != null
+        ? '${summary.fuelStart!.toStringAsFixed(1)} ${'fuel_summary.liters'.tr()}'
+        : 'N/A';
+    final fuelEnd = summary.fuelEnd != null
+        ? '${summary.fuelEnd!.toStringAsFixed(1)} ${'fuel_summary.liters'.tr()}'
+        : 'N/A';
+    final refuels =
+        summary.refuelCount != null ? summary.refuelCount.toString() : 'N/A';
+    final thefts =
+        summary.theftCount != null ? summary.theftCount.toString() : 'N/A';
 
     final double startRatio = (summary.fuelStart ?? 0.0) / 100.0;
     final double endRatio = (summary.fuelEnd ?? 0.0) / 100.0;
@@ -53,12 +63,17 @@ class FuelVehicleItemCard extends StatelessWidget {
                   ),
                 ),
               ),
-              CustomTextWidget(
-                text: fuelAvg,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.korangelight,
+              Flexible(
+                child: CustomTextWidget(
+                  text: fuelAvg,
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.korangelight,
+                  ),
                 ),
               ),
             ],
@@ -102,10 +117,13 @@ class FuelVehicleItemCard extends StatelessWidget {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(4),
                       child: LinearProgressIndicator(
-                        value: summary.fuelStart != null ? startRatio.clamp(0.0, 1.0) : 0.0,
+                        value: summary.fuelStart != null
+                            ? startRatio.clamp(0.0, 1.0)
+                            : 0.0,
                         minHeight: 6,
                         backgroundColor: AppColors.kbackground,
-                        valueColor: const AlwaysStoppedAnimation<Color>(AppColors.kPrimary),
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                            AppColors.kPrimary),
                       ),
                     ),
                   ],
@@ -140,10 +158,13 @@ class FuelVehicleItemCard extends StatelessWidget {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(4),
                       child: LinearProgressIndicator(
-                        value: summary.fuelEnd != null ? endRatio.clamp(0.0, 1.0) : 0.0,
+                        value: summary.fuelEnd != null
+                            ? endRatio.clamp(0.0, 1.0)
+                            : 0.0,
                         minHeight: 6,
                         backgroundColor: AppColors.kbackground,
-                        valueColor: const AlwaysStoppedAnimation<Color>(AppColors.klightGreenColor),
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                            AppColors.klightGreenColor),
                       ),
                     ),
                   ],
@@ -152,7 +173,9 @@ class FuelVehicleItemCard extends StatelessWidget {
             ],
           ),
           SizedBox(height: SizeConfig.h(2.0)),
-          Row(
+          Wrap(
+            spacing: SizeConfig.w(2.5),
+            runSpacing: SizeConfig.h(0.8),
             children: [
               _StatusChip(
                 icon: Icons.local_gas_station_rounded,
@@ -160,7 +183,6 @@ class FuelVehicleItemCard extends StatelessWidget {
                 color: AppColors.klightGreenColor,
                 bgColor: AppColors.klightGreenColor.withValues(alpha: 0.12),
               ),
-              SizedBox(width: SizeConfig.w(2.5)),
               _StatusChip(
                 icon: Icons.warning_amber_rounded,
                 label: 'fuel_summary.thefts'.tr(args: [thefts]),
