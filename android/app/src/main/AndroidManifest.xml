@@ -84,16 +84,12 @@
                 android:value="vehicle tracking, parking guard monitoring and alarm" />
         </service>
 
-        <!-- CRITICAL: FCM messaging service for background/terminated notifications.
-             Without this, FCM notifications arriving when the app is CLOSED are
-             NOT displayed automatically on Android 8+ (they need a channel match). -->
-        <service
-            android:name="com.google.firebase.messaging.FirebaseMessagingService"
-            android:exported="false">
-            <intent-filter android:priority="-500">
-                <action android:name="com.google.firebase.MESSAGING_EVENT" />
-            </intent-filter>
-        </service>
+        <!-- The MESSAGING_EVENT service is declared by firebase_messaging
+             itself (FlutterFirebaseMessagingService). Declaring the base
+             com.google.firebase.messaging.FirebaseMessagingService here added
+             a second receiver for the same intent at priority -500, which can
+             route background data messages to the base class (whose
+             onMessageReceived does nothing) instead of the Flutter handler. -->
 
         <!-- CRITICAL: Boot receiver so the background service auto-restarts after reboot -->
         <receiver

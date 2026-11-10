@@ -98,12 +98,19 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final bool soundEnabled = getBool('settings_sound_enabled', true);
   final bool vibrateEnabled = getBool('settings_vibrate_enabled', true);
 
-  // Step 4: Extract notification content
+  // Step 4: Extract notification content. The backend may send a
+  // `notification` block, a data-only payload, or both, so every common key
+  // is read before falling back to generic text.
   final notification = message.notification;
   final data = message.data;
-  final String title = notification?.title ?? data['title'] ?? 'Vehicle Alert';
-  final String body =
-      notification?.body ?? data['body'] ?? 'New alert received';
+  final String title = notification?.title ??
+      data['title']?.toString() ??
+      data['device_name']?.toString() ??
+      'Vehicle Alert';
+  final String body = notification?.body ??
+      data['body']?.toString() ??
+      data['message']?.toString() ??
+      'New alert received';
 
   // Step 5: Show the local notification using the STABLE registered channel ID.
   // Using 'vehicle_events_channel' which is pre-registered in:
@@ -121,6 +128,22 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       const InitializationSettings(android: androidInit),
     );
 
+    // This isolate can be the first code to run after a cold start, so the
+    // channel is (re)created here as well. Creation is idempotent.
+    await plugin
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            'vehicle_events_channel',
+            'Vehicle Alerts',
+            description: 'Real-time vehicle alert notifications',
+            importance: Importance.max,
+            playSound: true,
+            enableVibration: true,
+          ),
+        );
+
     final AndroidNotificationDetails androidDetails =
         AndroidNotificationDetails(
       'vehicle_events_channel',
@@ -134,8 +157,14 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       ticker: title,
     );
 
+    // Per-message id so two alerts arriving together are not collapsed into
+    // a single tray entry.
+    final int notificationId =
+        (message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch) &
+            0x7fffffff;
+
     await plugin.show(
-      DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      notificationId,
       title,
       body,
       NotificationDetails(
@@ -179,8 +208,49 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 }
 
+/// Creates the notification channel used for background FCM messages.
+///
+/// Android 8+ silently drops a notification posted to a channel that does not
+/// exist, so this must run on every process start regardless of whether
+/// Firebase initialization succeeded.
+Future<void> _createDefaultNotificationChannel() async {
+  try {
+    final FlutterLocalNotificationsPlugin localNotificationsPlugin =
+        FlutterLocalNotificationsPlugin();
+    const AndroidInitializationSettings initializationSettingsAndroid =
+        AndroidInitializationSettings('@mipmap/ic_launcher');
+    const InitializationSettings initSettings = InitializationSettings(
+      android: initializationSettingsAndroid,
+    );
+    await localNotificationsPlugin.initialize(initSettings);
+
+    await localNotificationsPlugin
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            'vehicle_events_channel',
+            'Vehicle Alerts',
+            description: 'Real-time vehicle alert notifications',
+            importance: Importance.max,
+            playSound: true,
+            enableVibration: true,
+          ),
+        );
+    log('[FirebaseInit] Default notification channel ready.');
+  } catch (e) {
+    log('[FirebaseInit] Default notification channel failed: $e');
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Register the FCM background handler before ANY await. The plugin stores
+  // the callback handle, and a message delivered while the app is cold
+  // starting is dropped if registration happens later.
+  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+
   log('[FirebaseInit] Initializing Firebase...');
   try {
     // Guard: only initialize if no app is registered yet.
@@ -194,36 +264,13 @@ void main() async {
     } else {
       log('[FirebaseInit] Firebase already initialized — skipping.');
     }
-    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-
-    // Register Default Notification Channel for Background FCM Notifications
-    final FlutterLocalNotificationsPlugin localNotificationsPlugin =
-        FlutterLocalNotificationsPlugin();
-    const AndroidInitializationSettings initializationSettingsAndroid =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
-    const InitializationSettings initSettings = InitializationSettings(
-      android: initializationSettingsAndroid,
-    );
-    await localNotificationsPlugin.initialize(initSettings);
-
-    final androidPlugin =
-        localNotificationsPlugin.resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-    if (androidPlugin != null) {
-      const AndroidNotificationChannel channel = AndroidNotificationChannel(
-        'vehicle_events_channel', // Matches AndroidManifest default channel ID
-        'Vehicle Alerts',
-        description: 'Real-time vehicle alert notifications',
-        importance: Importance.max,
-        playSound: true,
-        enableVibration: true,
-      );
-      await androidPlugin.createNotificationChannel(channel);
-      log('[FirebaseInit] Default notification channel created.');
-    }
   } catch (e) {
-    log('[FirebaseInit] Firebase initialization failed/channel registration failed: $e');
+    log('[FirebaseInit] Firebase initialization failed: $e');
   }
+
+  // Independent of Firebase: a missing channel means no visible notification
+  // in the background/terminated state, even if the message arrived.
+  await _createDefaultNotificationChannel();
 
   await SharedPreferenceService.instance.init();
   await BackgroundServiceManager.initialize();
@@ -265,7 +312,6 @@ Locale _langToLocale(String lang) {
       return const Locale('en');
   }
 }
-
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});

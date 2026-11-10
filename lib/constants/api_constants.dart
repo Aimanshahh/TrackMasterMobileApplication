@@ -21,6 +21,9 @@ class ApiConstants {
   static const String getReports = '/get_reports';
   static const String generateReport = '/generate_report';
   static const String updateUserProfile = '/update_user_profile';
+
+  // ─── Push notifications ────────────────────────────────────────────────────
+  static const String saveDeviceToken = '/save-device-token';
   static const String getUserData = '/get_user_data';
   static const String getReport = '/get_report';
   static const String getHistoryRoute = '/get_history';
@@ -39,13 +42,14 @@ class ApiConstants {
   static const String destroyAlert = '/destroy_alert';
 
   // ─── Fuel Prices ───────────────────────────────────────────────────────────
-static const String fuelPrices = '/fuel-prices';
+  static const String fuelPrices = '/fuel-prices';
 
   // ─── Google Directions (Feature 3: phone → vehicle route) ─────────────────
   // Reuses the SAME key already in AndroidManifest.xml for the Maps SDK —
   // no new secret. Restrict this key in Google Cloud Console to your app's
   // package name + SHA-1 fingerprint, and enable Directions API for it.
-  static const String googleMapsApiKey = 'AIzaSyCLBn6OY0Z4PhHLlMGHCo-whuSpGgNQsYc';
+  static const String googleMapsApiKey =
+      'AIzaSyCLBn6OY0Z4PhHLlMGHCo-whuSpGgNQsYc';
   static const String directionsBaseUrl =
       'https://maps.googleapis.com/maps/api/directions/json';
 

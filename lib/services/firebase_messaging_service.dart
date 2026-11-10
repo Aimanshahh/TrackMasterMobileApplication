@@ -1,19 +1,23 @@
 import 'dart:async';
+
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:track_master/utils/app_logger.dart';
-import 'package:track_master/services/api_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:track_master/constants/api_constants.dart';
 import 'package:track_master/prefs/shared_preference_service.dart';
+import 'package:track_master/services/api_service.dart';
+import 'package:track_master/services/profile_service.dart';
+import 'package:track_master/utils/app_logger.dart';
 
 /// Service that handles Firebase Cloud Messaging (FCM) integration.
 /// Contains no UI, state, or controller logic. Called only by providers.
 class FirebaseMessagingService {
   FirebaseMessagingService._();
 
-  static final FirebaseMessagingService instance =
-      FirebaseMessagingService._();
+  static final FirebaseMessagingService instance = FirebaseMessagingService._();
 
   final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+
+  bool _tokenRefreshListenerAttached = false;
 
   /// Requests notification permissions.
   Future<NotificationSettings> requestPermission() async {
@@ -60,30 +64,65 @@ class FirebaseMessagingService {
   }
 
   // ================================================================
-  // START: FCM TOKEN REGISTRATION WITH SERVER
-  // This sends the device's FCM token to the backend so the server
-  // can send push notifications to this specific device.
-  // Remove everything between the START and END comments if this
-  // functionality is no longer required.
+  // FCM TOKEN REGISTRATION WITH SERVER
+  //
+  // The backend can only push to a device whose current FCM token is
+  // stored against the signed-in user. Registration is idempotent and
+  // runs at login, on cold start with an existing session, and whenever
+  // FCM rotates the token.
   // ================================================================
 
-  Future<void> registerTokenWithServer(String token) async {
+  Future<void> registerTokenWithServer({int? userId}) async {
     try {
-      final String? hash =
-          SharedPreferenceService.instance.getApiHash();
+      final SharedPreferenceService prefs = SharedPreferenceService.instance;
 
-      if (hash == null || hash.isEmpty) return;
+      final String? hash = prefs.getApiHash();
+      if (hash == null || hash.isEmpty) {
+        AppLogger.d(
+          '[FirebaseMessagingService] No session yet — '
+          'token registration deferred until login.',
+        );
+        return;
+      }
+
+      final String? token = await getToken();
+      if (token == null || token.isEmpty) {
+        AppLogger.w(
+          '[FirebaseMessagingService] No FCM token available — '
+          'device cannot be registered for push.',
+        );
+        return;
+      }
+
+      int? resolvedUserId = userId ?? prefs.getUserId();
+      resolvedUserId ??= await _fetchUserId();
+
+      if (resolvedUserId == null || resolvedUserId <= 0) {
+        AppLogger.w(
+          '[FirebaseMessagingService] User id unknown — '
+          'token not registered with server.',
+        );
+        return;
+      }
+
+      if (prefs.getUserId() != resolvedUserId) {
+        await prefs.saveUserId(resolvedUserId);
+      }
 
       await ApiService.instance.post(
-        ApiConstants.updateUserProfile,
-        data: {
+        ApiConstants.saveDeviceToken,
+        data: <String, dynamic>{
+          'user_id': resolvedUserId,
+          'token': token,
+          'platform': defaultTargetPlatform == TargetPlatform.android
+              ? 'android'
+              : 'ios',
           'user_api_hash': hash,
-          'gcm_id': token,
         },
       );
 
       AppLogger.i(
-        '[FirebaseMessagingService] Token registered with server.',
+        '[FirebaseMessagingService] Token registered for user $resolvedUserId.',
       );
     } catch (e) {
       AppLogger.e(
@@ -92,13 +131,34 @@ class FirebaseMessagingService {
     }
   }
 
-  // ================================================================
-  // END: FCM TOKEN REGISTRATION WITH SERVER
-  // ================================================================
+  /// Resolves the signed-in user's id for sessions that were created
+  /// before the id was persisted locally.
+  Future<int?> _fetchUserId() async {
+    try {
+      final user = await ProfileService.instance.getUserData();
+      if (user.userId > 0) return user.userId;
+      if (user.data.id > 0) return user.data.id;
+    } catch (e) {
+      AppLogger.w(
+        '[FirebaseMessagingService] Could not resolve user id: $e',
+      );
+    }
+    return null;
+  }
+
+  /// Subscribes to FCM token rotations (fire-and-forget, once per process).
+  void listenTokenRefresh() {
+    if (_tokenRefreshListenerAttached) return;
+    _tokenRefreshListenerAttached = true;
+
+    _messaging.onTokenRefresh.listen((String token) {
+      AppLogger.i('[FirebaseMessagingService] FCM token refreshed.');
+      unawaited(registerTokenWithServer());
+    });
+  }
 
   /// Stream of messages received while the app is in the foreground.
-  Stream<RemoteMessage> get onMessage =>
-      FirebaseMessaging.onMessage;
+  Stream<RemoteMessage> get onMessage => FirebaseMessaging.onMessage;
 
   /// Stream of messages received when the app is opened from a notification.
   Stream<RemoteMessage> get onMessageOpenedApp =>

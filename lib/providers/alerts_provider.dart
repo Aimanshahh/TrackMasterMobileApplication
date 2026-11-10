@@ -96,8 +96,7 @@ class AlertsProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final List<EventModel> fetched =
-          await EventService.instance.getEvents();
+      final List<EventModel> fetched = await EventService.instance.getEvents();
 
       _events.clear();
       _events.addAll(fetched);
@@ -146,10 +145,11 @@ class AlertsProvider extends ChangeNotifier {
       );
     }
   }
-  
-    /// Events with id greater than the last-seen id, newest first.
+
+  /// Events with id greater than the last-seen id, newest first.
   List<EventModel> getUnseenEventsSorted() {
-    final int lastSeenId = SharedPreferenceService.instance.getLastSeenEventId();
+    final int lastSeenId =
+        SharedPreferenceService.instance.getLastSeenEventId();
     final List<EventModel> unseen =
         _events.where((e) => e.id > lastSeenId).toList();
     unseen.sort((a, b) => b.id.compareTo(a.id));
@@ -224,33 +224,17 @@ class AlertsProvider extends ChangeNotifier {
       log('[FCM] Fetching FCM token...');
       final token = await fcmService.getToken();
 
-      // ================================================================
-      // START: REGISTER FCM TOKEN WITH SERVER
-      //
-      // Sends the device's FCM token to the backend so the backend
-      // can identify this device and send push notifications to it.
-      //
-      // This section can be removed later if token registration is
-      // no longer required.
-      // ================================================================
+      AppLogger.i('[AlertsProvider] Device FCM token: $token');
 
-      if (token != null) {
-        await fcmService.registerTokenWithServer(token);
+      // Register this device against the signed-in user so the backend can
+      // push to it while the app is backgrounded or terminated. This is a
+      // no-op before login; sign-in and splash call it again once the user
+      // id is available. Not awaited: the listeners below must attach
+      // immediately, and a slow request must not delay them.
+      unawaited(fcmService.registerTokenWithServer());
 
-        AppLogger.i(
-          '[AlertsProvider] FCM token registered with server successfully.',
-        );
-      }
-
-      // ================================================================
-      // END: REGISTER FCM TOKEN WITH SERVER
-      // ================================================================
-
-      log('[FCM] Registered device FCM token: $token');
-
-      AppLogger.i(
-        '[AlertsProvider] Registered device FCM token: $token',
-      );
+      // A rotated token silently stops delivery until it is re-registered.
+      fcmService.listenTokenRefresh();
 
       // Listen to incoming foreground push notifications
       fcmService.onMessage.listen((RemoteMessage message) async {
@@ -300,17 +284,13 @@ class AlertsProvider extends ChangeNotifier {
 
     await prefs.reload();
 
-    final bool notificationsEnabled =
-        prefs.getNotificationsEnabled();
+    final bool notificationsEnabled = prefs.getNotificationsEnabled();
 
-    final bool soundEnabled =
-        prefs.getSoundEnabled();
+    final bool soundEnabled = prefs.getSoundEnabled();
 
-    final bool vibrateEnabled =
-        prefs.getVibrateEnabled();
+    final bool vibrateEnabled = prefs.getVibrateEnabled();
 
-    final bool voiceAssistanceEnabled =
-        prefs.getVoiceAssistanceEnabled();
+    final bool voiceAssistanceEnabled = prefs.getVoiceAssistanceEnabled();
 
     // If notifications are completely disabled, exit early.
     if (!notificationsEnabled) {
@@ -327,14 +307,10 @@ class AlertsProvider extends ChangeNotifier {
     final data = message.data;
 
     final String title =
-        notification?.title ??
-        data['title'] ??
-        'Vehicle Alert';
+        notification?.title ?? data['title'] ?? 'Vehicle Alert';
 
     final String body =
-        notification?.body ??
-        data['body'] ??
-        'New alert received';
+        notification?.body ?? data['body'] ?? 'New alert received';
 
     // Use the stable pre-registered channel ID.
     const String channelId = 'vehicle_events_channel';
@@ -343,29 +319,25 @@ class AlertsProvider extends ChangeNotifier {
         AndroidNotificationDetails(
       channelId,
       'Vehicle Alerts',
-      channelDescription:
-          'Real-time vehicle alert notifications',
+      channelDescription: 'Real-time vehicle alert notifications',
       importance: Importance.max,
       priority: Priority.high,
       playSound: soundEnabled,
       enableVibration: vibrateEnabled,
     );
 
-    final DarwinNotificationDetails darwinDetails =
-        DarwinNotificationDetails(
+    final DarwinNotificationDetails darwinDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
       presentSound: soundEnabled,
     );
 
-    final NotificationDetails notificationDetails =
-        NotificationDetails(
+    final NotificationDetails notificationDetails = NotificationDetails(
       android: androidDetails,
       iOS: darwinDetails,
     );
 
-    final int notificationId =
-        DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final int notificationId = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
     try {
       await _localNotificationsPlugin.show(

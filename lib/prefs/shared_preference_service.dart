@@ -16,6 +16,7 @@ class SharedPreferenceService {
   static const String _keyApiHash = 'user_api_hash';
   static const String _keyUserName = 'user_name';
   static const String _keyUserEmail = 'user_email';
+  static const String _keyUserId = 'user_id';
   static const String _keyVehicleIconPrefix = 'vehicle_icon_';
   static const String _keyLastSeenEventId = 'last_seen_event_id';
   static const String _keyLastSeenEventIdHash = 'last_seen_event_id_hash';
@@ -36,7 +37,8 @@ class SharedPreferenceService {
   static const String keyParkingGuardZones = 'parking_guard_zones';
 
   static const String _keyDefaultScreenIndex = 'default_screen_index';
-  static const String _keyDefaultScreenDialogShown = 'default_screen_dialog_shown';
+  static const String _keyDefaultScreenDialogShown =
+      'default_screen_dialog_shown';
 
   static const String _keyFuelAvgPrefix = 'fuel_average_';
   static const String _keyFuelTypePrefix = 'fuel_type_';
@@ -112,6 +114,14 @@ class SharedPreferenceService {
   /// Returns the stored user email.
   String? getUserEmail() => _prefs.getString(_keyUserEmail);
 
+  /// Persists the numeric user id used to register the FCM token.
+  Future<void> saveUserId(int id) async {
+    await _prefs.setInt(_keyUserId, id);
+  }
+
+  /// Returns the stored user id, or `null` when it is not known yet.
+  int? getUserId() => _prefs.getInt(_keyUserId);
+
   /// Clears the stored [user_api_hash] and user data (call on logout).
   ///
   /// Also clears every "already seen" alert watermark. Those watermarks are
@@ -123,6 +133,7 @@ class SharedPreferenceService {
     await _prefs.remove(_keyApiHash);
     await _prefs.remove(_keyUserName);
     await _prefs.remove(_keyUserEmail);
+    await _prefs.remove(_keyUserId);
     await _prefs.remove(_keyDefaultScreenIndex);
     await _prefs.remove(_keyLastSeenEventId);
     await _prefs.remove(_keyLastSeenEventIdHash);
@@ -212,8 +223,7 @@ class SharedPreferenceService {
   static String encodeParkingGuardStore(Map<String, dynamic> store) =>
       jsonEncode(store);
 
-  String? getParkingGuardZonesJson() =>
-      _prefs.getString(keyParkingGuardZones);
+  String? getParkingGuardZonesJson() => _prefs.getString(keyParkingGuardZones);
 
   Future<void> saveParkingGuardZonesJson(String json) async {
     await _prefs.setString(keyParkingGuardZones, json);
@@ -245,6 +255,7 @@ class SharedPreferenceService {
     if (val is String) return val.toLowerCase() == 'true';
     return true;
   }
+
   Future<void> saveNotificationsEnabled(bool value) async =>
       await _prefs.setBool(keyNotificationsEnabled, value);
 
@@ -254,6 +265,7 @@ class SharedPreferenceService {
     if (val is String) return val.toLowerCase() == 'true';
     return true;
   }
+
   Future<void> saveVibrateEnabled(bool value) async =>
       await _prefs.setBool(keyVibrateEnabled, value);
 
@@ -263,6 +275,7 @@ class SharedPreferenceService {
     if (val is String) return val.toLowerCase() == 'true';
     return true;
   }
+
   Future<void> saveSoundEnabled(bool value) async =>
       await _prefs.setBool(keySoundEnabled, value);
 
@@ -272,6 +285,7 @@ class SharedPreferenceService {
     if (val is String) return val.toLowerCase() == 'true';
     return true;
   }
+
   Future<void> saveIgnitionAlertEnabled(bool value) async =>
       await _prefs.setBool(keyIgnitionAlertEnabled, value);
 
@@ -282,6 +296,7 @@ class SharedPreferenceService {
     // Default ON — voice warning should work without manual setup in Settings.
     return true;
   }
+
   Future<void> saveVoiceAssistanceEnabled(bool value) async =>
       await _prefs.setBool(keyVoiceAssistanceEnabled, value);
 

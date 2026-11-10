@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:track_master/models/login_model.dart';
 import 'package:track_master/navigations/nav.dart';
@@ -9,7 +11,7 @@ import 'package:track_master/utils/app_logger.dart';
 import 'package:track_master/utils/app_snackbar.dart';
 import 'package:track_master/widgets/default_screen_dialog.dart';
 import 'package:track_master/services/background_service_manager.dart';
-import 'package:track_master/services/fcm_service.dart'; 
+import 'package:track_master/services/firebase_messaging_service.dart';
 
 class SignInProvider extends ChangeNotifier {
   static const String _tag = 'SignInProvider';
@@ -112,24 +114,29 @@ class SignInProvider extends ChangeNotifier {
             }
             AppLogger.i(
                 '[$_tag] user profile details saved to SharedPreferences');
+
+            final int? userId = result.data!.user!.id;
+            if (userId != null && userId > 0) {
+              await SharedPreferenceService.instance.saveUserId(userId);
+            }
           }
         } else {
           AppLogger.w('[$_tag] No user_api_hash found in login response');
         }
 
-        // 🔥 NEW CODE: SAVE FCM TOKEN TO SERVER 🔥
-        // Moved outside the data?.user check so it ALWAYS runs on successful login
-        try {
-          // For testing, we use the hardcoded user ID 1026 from your logs
-          const int testUserId = 1026; 
-          
-          AppLogger.i('[$_tag] Sending FCM token for User ID: $testUserId');
-          // We don't await this so the UI doesn't hang
-          FcmService.saveTokenToServer(testUserId); 
-        } catch (e) {
-          AppLogger.e('[$_tag] Failed to trigger FCM token save', error: e);
-        }
-        // 🔥 END NEW CODE 🔥
+        // Register this device's FCM token against the real signed-in user so
+        // the backend can deliver pushes while the app is backgrounded or
+        // closed. Never hardcode a user id here.
+        unawaited(
+          FirebaseMessagingService.instance
+              .registerTokenWithServer(userId: result.data?.user?.id)
+              .catchError((Object error) {
+            AppLogger.e(
+              '[$_tag] Failed to register FCM token',
+              error: error,
+            );
+          }),
+        );
 
         AppSnackbar.success(
           context,
