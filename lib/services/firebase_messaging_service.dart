@@ -109,21 +109,46 @@ class FirebaseMessagingService {
         await prefs.saveUserId(resolvedUserId);
       }
 
-      await ApiService.instance.post(
-        ApiConstants.saveDeviceToken,
-        data: <String, dynamic>{
-          'user_id': resolvedUserId,
-          'token': token,
-          'platform': defaultTargetPlatform == TargetPlatform.android
-              ? 'android'
-              : 'ios',
-          'user_api_hash': hash,
-        },
-      );
+      // A push-capable device needs this row on the server. A single failed
+      // request used to leave the device silently unregistered, so retry with
+      // backoff before giving up until the next app start / token refresh.
+      const int maxAttempts = 3;
+      for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await ApiService.instance.post(
+            ApiConstants.saveDeviceToken,
+            data: <String, dynamic>{
+              'user_id': resolvedUserId,
+              'token': token,
+              'platform': defaultTargetPlatform == TargetPlatform.android
+                  ? 'android'
+                  : 'ios',
+              'user_api_hash': hash,
+            },
+          );
 
-      AppLogger.i(
-        '[FirebaseMessagingService] Token registered for user $resolvedUserId.',
-      );
+          AppLogger.i(
+            '[FirebaseMessagingService] Token registered for user '
+            '$resolvedUserId (attempt $attempt).',
+          );
+          return;
+        } catch (e) {
+          AppLogger.w(
+            '[FirebaseMessagingService] Token registration attempt '
+            '$attempt/$maxAttempts failed: $e',
+          );
+
+          if (attempt == maxAttempts) {
+            AppLogger.e(
+              '[FirebaseMessagingService] Token registration gave up; it '
+              'will retry on the next app start or token refresh.',
+            );
+            return;
+          }
+
+          await Future<void>.delayed(Duration(seconds: 2 * attempt));
+        }
+      }
     } catch (e) {
       AppLogger.e(
         '[FirebaseMessagingService] Failed to register token: $e',

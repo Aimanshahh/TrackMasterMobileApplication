@@ -17,6 +17,10 @@ class SharedPreferenceService {
   static const String _keyUserName = 'user_name';
   static const String _keyUserEmail = 'user_email';
   static const String _keyUserId = 'user_id';
+  static const String _keyBatteryOptimizationPromptAt =
+      'battery_optimization_prompt_at';
+  static const String _keyEventsNotifyInitialized = 'events_notify_initialized';
+  static const String _keyNotifiedEventIds = 'notified_event_ids';
   static const String _keyVehicleIconPrefix = 'vehicle_icon_';
   static const String _keyLastSeenEventId = 'last_seen_event_id';
   static const String _keyLastSeenEventIdHash = 'last_seen_event_id_hash';
@@ -122,6 +126,21 @@ class SharedPreferenceService {
   /// Returns the stored user id, or `null` when it is not known yet.
   int? getUserId() => _prefs.getInt(_keyUserId);
 
+  /// When the battery-optimization rationale was last shown to the user.
+  DateTime? getBatteryOptimizationPromptAt() {
+    final int? millis = _prefs.getInt(_keyBatteryOptimizationPromptAt);
+    if (millis == null || millis <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(millis);
+  }
+
+  /// Persists the moment the battery-optimization rationale was shown.
+  Future<void> saveBatteryOptimizationPromptAt(DateTime value) async {
+    await _prefs.setInt(
+      _keyBatteryOptimizationPromptAt,
+      value.millisecondsSinceEpoch,
+    );
+  }
+
   /// Clears the stored [user_api_hash] and user data (call on logout).
   ///
   /// Also clears every "already seen" alert watermark. Those watermarks are
@@ -134,6 +153,10 @@ class SharedPreferenceService {
     await _prefs.remove(_keyUserName);
     await _prefs.remove(_keyUserEmail);
     await _prefs.remove(_keyUserId);
+    // Cross-pipeline dedupe ids and the catch-up marker belong to the
+    // account, otherwise the next user could never see colliding event ids.
+    await _prefs.remove(_keyNotifiedEventIds);
+    await _prefs.remove(_keyEventsNotifyInitialized);
     await _prefs.remove(_keyDefaultScreenIndex);
     await _prefs.remove(_keyLastSeenEventId);
     await _prefs.remove(_keyLastSeenEventIdHash);

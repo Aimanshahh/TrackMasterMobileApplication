@@ -30,6 +30,7 @@ import 'package:track_master/providers/complaint_provider.dart';
 import 'package:track_master/providers/buy_tracker_provider.dart';
 import 'package:track_master/screens/splash/screen.dart';
 import 'package:track_master/services/background_service_manager.dart';
+import 'package:track_master/services/event_notification_tracker.dart';
 import 'package:track_master/navigations/nav.dart';
 import 'package:track_master/constants/app_colors.dart';
 import 'package:track_master/utils/size_config.dart';
@@ -39,6 +40,14 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:track_master/config/firebase_options.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+
+/// Reads the event id used for cross-pipeline deduplication.
+int? _parseEventId(dynamic value) {
+  if (value is int) return value;
+  if (value is double) return value.toInt();
+  if (value is String) return int.tryParse(value.trim());
+  return null;
+}
 
 /// Top-level background message handler for FCM notifications.
 /// This runs in a SEPARATE DART ISOLATE when the app is closed/backgrounded.
@@ -98,6 +107,15 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final bool soundEnabled = getBool('settings_sound_enabled', true);
   final bool vibrateEnabled = getBool('settings_vibrate_enabled', true);
 
+  // The polling fallback may have shown this event already. Claim it here so
+  // FCM does not produce a second banner for the same vehicle event.
+  final int? eventId =
+      _parseEventId(message.data['event_id'] ?? message.data['id']);
+  if (eventId != null && !await EventNotificationTracker.claim(eventId)) {
+    log('[FCM Background] Event $eventId already notified — skipping.');
+    return;
+  }
+
   // Step 4: Extract notification content. The backend may send a
   // `notification` block, a data-only payload, or both, so every common key
   // is read before falling back to generic text.
@@ -118,67 +136,79 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   //   - main() via createNotificationChannel()
   //   - BackgroundServiceManager.initialize()
   // A mismatched or dynamic channel ID causes Android to silently drop notifications.
-  try {
-    final FlutterLocalNotificationsPlugin plugin =
-        FlutterLocalNotificationsPlugin();
+  // If the payload carries a `notification` block, Android has ALREADY put it
+  // in the tray before this isolate runs (FlutterFire invokes the background
+  // handler after the SDK displays it). Showing it here again is what creates
+  // double banners. Data-only messages still need this local display.
+  if (message.notification != null) {
+    log('[FCM Background] Notification already displayed by the system.');
+  } else {
+    try {
+      final FlutterLocalNotificationsPlugin plugin =
+          FlutterLocalNotificationsPlugin();
 
-    const AndroidInitializationSettings androidInit =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
-    await plugin.initialize(
-      const InitializationSettings(android: androidInit),
-    );
+      const AndroidInitializationSettings androidInit =
+          AndroidInitializationSettings('@mipmap/ic_launcher');
+      await plugin.initialize(
+        const InitializationSettings(android: androidInit),
+      );
 
-    // This isolate can be the first code to run after a cold start, so the
-    // channel is (re)created here as well. Creation is idempotent.
-    await plugin
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(
-          const AndroidNotificationChannel(
-            'vehicle_events_channel',
-            'Vehicle Alerts',
-            description: 'Real-time vehicle alert notifications',
-            importance: Importance.max,
-            playSound: true,
-            enableVibration: true,
+      // This isolate can be the first code to run after a cold start, so the
+      // channel is (re)created here as well. Creation is idempotent.
+      await plugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.createNotificationChannel(
+            const AndroidNotificationChannel(
+              'vehicle_events_channel',
+              'Vehicle Alerts',
+              description: 'Real-time vehicle alert notifications',
+              importance: Importance.max,
+              playSound: true,
+              enableVibration: true,
+            ),
+          );
+
+      final AndroidNotificationDetails androidDetails =
+          AndroidNotificationDetails(
+        'vehicle_events_channel',
+        'Vehicle Alerts',
+        channelDescription: 'Real-time vehicle alert notifications',
+        importance: Importance.max,
+        priority: Priority.high,
+        playSound: soundEnabled,
+        enableVibration: vibrateEnabled,
+        fullScreenIntent: false,
+        ticker: title,
+      );
+
+      // Per-message id so two alerts arriving together are not collapsed into
+      // a single tray entry.
+      final int notificationId = (message.messageId?.hashCode ??
+              DateTime.now().millisecondsSinceEpoch) &
+          0x7fffffff;
+
+      await plugin.show(
+        notificationId,
+        title,
+        body,
+        NotificationDetails(
+          android: androidDetails,
+          iOS: const DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
           ),
-        );
-
-    final AndroidNotificationDetails androidDetails =
-        AndroidNotificationDetails(
-      'vehicle_events_channel',
-      'Vehicle Alerts',
-      channelDescription: 'Real-time vehicle alert notifications',
-      importance: Importance.max,
-      priority: Priority.high,
-      playSound: soundEnabled,
-      enableVibration: vibrateEnabled,
-      fullScreenIntent: false,
-      ticker: title,
-    );
-
-    // Per-message id so two alerts arriving together are not collapsed into
-    // a single tray entry.
-    final int notificationId =
-        (message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch) &
-            0x7fffffff;
-
-    await plugin.show(
-      notificationId,
-      title,
-      body,
-      NotificationDetails(
-        android: androidDetails,
-        iOS: const DarwinNotificationDetails(
-          presentAlert: true,
-          presentBadge: true,
-          presentSound: true,
         ),
-      ),
-    );
-    log('[FCM Background] Notification displayed: $title');
-  } catch (e) {
-    log('[FCM Background] Notification show failed: $e');
+      );
+      log('[FCM Background] Notification displayed: $title');
+    } catch (e) {
+      if (eventId != null) {
+        // Let the polling fallback retry an event we could not display.
+        await EventNotificationTracker.release(eventId);
+      }
+      log('[FCM Background] Notification show failed: $e');
+    }
   }
 
   // Play background TTS for FCM notifications

@@ -9,6 +9,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:track_master/models/event_model.dart';
 import 'package:track_master/prefs/shared_preference_service.dart';
 import 'package:track_master/services/event_service.dart';
+import 'package:track_master/services/event_notification_tracker.dart';
 import 'package:track_master/services/firebase_messaging_service.dart';
 import 'package:track_master/utils/app_logger.dart';
 
@@ -306,11 +307,15 @@ class AlertsProvider extends ChangeNotifier {
     final notification = message.notification;
     final data = message.data;
 
-    final String title =
-        notification?.title ?? data['title'] ?? 'Vehicle Alert';
+    final String title = notification?.title ??
+        data['title']?.toString() ??
+        data['device_name']?.toString() ??
+        'Vehicle Alert';
 
-    final String body =
-        notification?.body ?? data['body'] ?? 'New alert received';
+    final String body = notification?.body ??
+        data['body']?.toString() ??
+        data['message']?.toString() ??
+        'New alert received';
 
     // Use the stable pre-registered channel ID.
     const String channelId = 'vehicle_events_channel';
@@ -337,6 +342,20 @@ class AlertsProvider extends ChangeNotifier {
       iOS: darwinDetails,
     );
 
+    final dynamic rawEventId = data['event_id'] ?? data['id'];
+    final int? eventId = rawEventId is int
+        ? rawEventId
+        : int.tryParse(rawEventId?.toString() ?? '');
+
+    // The background poll may already have shown this event.
+    if (eventId != null && !await EventNotificationTracker.claim(eventId)) {
+      AppLogger.i(
+        '[AlertsProvider] Event $eventId already notified — skipping duplicate.',
+      );
+      fetchEvents();
+      return;
+    }
+
     final int notificationId = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
     try {
@@ -347,6 +366,10 @@ class AlertsProvider extends ChangeNotifier {
         notificationDetails,
       );
     } catch (e) {
+      if (eventId != null) {
+        // Let the poller or a later message retry this alert.
+        await EventNotificationTracker.release(eventId);
+      }
       AppLogger.e(
         '[AlertsProvider] Failed to display local notification '
         'for push: $e',

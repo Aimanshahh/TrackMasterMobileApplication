@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:track_master/models/devices/device_model.dart';
 import 'package:track_master/prefs/shared_preference_service.dart';
+import 'package:track_master/services/event_notification_tracker.dart';
 import 'package:track_master/services/parking_guard_service.dart';
 import 'package:track_master/services/vehicle_service.dart';
 
@@ -37,6 +38,15 @@ class BackgroundServiceManager {
   /// foreground-service notification (888) or the parking guard (99001).
   static const int _eventNotificationIdBase = 1000000;
 
+  /// Persisted marker that this account has already delivered its first
+  /// notification-capable poll. Without it, a restart treats every event that
+  /// arrived while the service was dead as history and drops it.
+  static const String _keyEventsNotifyInitialized = 'events_notify_initialized';
+
+  /// Upper bound on banners per poll cycle; the newest events are shown and
+  /// the rest stay marked as seen so a long outage cannot flood the tray.
+  static const int _maxNotificationsPerCycle = 10;
+
   // ============================================================
   // PARKING GUARD
   // ============================================================
@@ -49,8 +59,7 @@ class BackgroundServiceManager {
 
   static const String parkingGuardLngKey = 'parking_guard_lng';
 
-  static const String parkingGuardVehicleNameKey =
-      'parking_guard_vehicle_name';
+  static const String parkingGuardVehicleNameKey = 'parking_guard_vehicle_name';
 
   static const String parkingGuardBreachedKey = 'parking_guard_breached';
 
@@ -366,9 +375,16 @@ class BackgroundServiceManager {
             .toSet()
         : <int>{};
 
-    bool initialSyncOk = false;
+    // Has this account ever completed a notification-capable poll? Installs
+    // that predate the catch-up logic already have seen ids, so they count as
+    // initialized and start delivering missed events immediately.
+    final bool notificationsInitialized =
+        prefs.getBool(_keyEventsNotifyInitialized) ?? seenSet.isNotEmpty;
 
-    if (hash != null && hash.isNotEmpty) {
+    // Seed the baseline ONLY for a brand-new account. Running this on every
+    // restart would mark events that arrived while the service was dead as
+    // seen, which is exactly what swallowed the catch-up batch.
+    if (!notificationsInitialized && hash != null && hash.isNotEmpty) {
       try {
         final List<int> fetchedIds = await _fetchEventIds(dio, hash);
 
@@ -380,7 +396,6 @@ class BackgroundServiceManager {
             seenSet.map((id) => id.toString()).toList(),
           );
           await prefs.setString('seen_event_ids_hash', hash);
-          initialSyncOk = true;
         }
       } catch (e) {
         log('[BackgroundService] Initial event sync failed: $e');
@@ -391,7 +406,9 @@ class BackgroundServiceManager {
     // EXISTING VEHICLE EVENT TIMER
     // ============================================================
 
-    bool seedNextPoll = !initialSyncOk;
+    // Only a brand-new account seeds silently; an initialized account must
+    // deliver anything it missed while the service was dead.
+    bool seedNextPoll = !notificationsInitialized;
     bool pollInFlight = false;
 
     Timer.periodic(eventPollInterval, (timer) async {
@@ -460,7 +477,8 @@ class BackgroundServiceManager {
         return false;
       }
 
-      final bool accountChanged = prefs.getString('seen_event_ids_hash') != hash;
+      final bool accountChanged =
+          prefs.getString('seen_event_ids_hash') != hash;
 
       final response = await dio
           .get(
@@ -496,10 +514,8 @@ class BackgroundServiceManager {
           ? <String>[]
           : prefs.getStringList('seen_event_ids') ?? [];
 
-      final Set<int> currentSeenSet = savedList
-          .map((id) => int.tryParse(id))
-          .whereType<int>()
-          .toSet();
+      final Set<int> currentSeenSet =
+          savedList.map((id) => int.tryParse(id)).whereType<int>().toSet();
 
       final List<Map<String, dynamic>> newEvents = [];
 
@@ -534,6 +550,7 @@ class BackgroundServiceManager {
       }
 
       await prefs.setString('seen_event_ids_hash', hash);
+      await prefs.setBool(_keyEventsNotifyInitialized, true);
 
       if (seedOnly || accountChanged) {
         log(
@@ -582,15 +599,33 @@ class BackgroundServiceManager {
         ),
       );
 
-      for (final event in newEvents.reversed) {
-        final String title = event['device_name']?.toString() ?? 'Vehicle Alert';
+      final Iterable<Map<String, dynamic>> toNotify =
+          newEvents.reversed.take(_maxNotificationsPerCycle);
+
+      if (newEvents.length > _maxNotificationsPerCycle) {
+        log(
+          '[BackgroundService] Catch-up backlog ${newEvents.length} — '
+          'showing newest $_maxNotificationsPerCycle, marking the rest seen.',
+        );
+      }
+
+      for (final event in toNotify) {
+        final String title =
+            event['device_name']?.toString() ?? 'Vehicle Alert';
 
         final String message =
             event['message']?.toString() ?? 'New alert received';
 
-        final int eventId = _parseInt(event['id']) ?? 0;
+        final int? eventId = _parseInt(event['id']);
+
+        // FCM may have delivered this event already; show it exactly once.
+        if (eventId != null && !await EventNotificationTracker.claim(eventId)) {
+          log('[BackgroundService] Event $eventId already notified — skip.');
+          continue;
+        }
+
         final int notificationId =
-            _eventNotificationIdBase + (eventId % 1000000000);
+            _eventNotificationIdBase + ((eventId ?? 0) % 1000000000);
 
         try {
           await notifications.show(
@@ -600,6 +635,9 @@ class BackgroundServiceManager {
             notificationDetails,
           );
         } catch (e) {
+          if (eventId != null) {
+            await EventNotificationTracker.release(eventId);
+          }
           log('[BackgroundService] Failed to show banner: $e');
         }
 
@@ -841,7 +879,8 @@ class BackgroundServiceManager {
         AndroidNotificationDetails(
       'parking_guard_alarm_v2',
       'Parking Guard Alarm',
-      channelDescription: 'Urgent alarm when a vehicle leaves its parking zone.',
+      channelDescription:
+          'Urgent alarm when a vehicle leaves its parking zone.',
       importance: Importance.max,
       priority: Priority.max,
       playSound: true,
