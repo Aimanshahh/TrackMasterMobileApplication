@@ -7,6 +7,8 @@ import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:track_master/models/event_model.dart';
+import 'package:track_master/navigations/nav.dart';
+import 'package:track_master/screens/chat/live_chat/screen.dart';
 import 'package:track_master/prefs/shared_preference_service.dart';
 import 'package:track_master/services/event_service.dart';
 import 'package:track_master/services/event_notification_tracker.dart';
@@ -255,6 +257,10 @@ class AlertsProvider extends ChangeNotifier {
           '${message.messageId}',
         );
 
+        if (message.data['type'] == 'support_chat') {
+          Nav.to(const LiveChatScreen());
+          return;
+        }
         fetchEvents();
       });
 
@@ -267,6 +273,12 @@ class AlertsProvider extends ChangeNotifier {
           'via notification click',
         );
 
+        if (initialMessage.data['type'] == 'support_chat') {
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => Nav.to(const LiveChatScreen()),
+          );
+          return;
+        }
         fetchEvents();
       }
     } catch (e) {

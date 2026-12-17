@@ -450,7 +450,10 @@
     "err_live_chat": "Could not open website for Live Chat.",
     "err_whatsapp": "Could not open WhatsApp. Make sure it is installed.",
     "err_email": "Could not launch email client.",
-    "err_hotline": "Could not launch phone dialer for Support Hotline."
+    "err_hotline": "Could not launch phone dialer for Support Hotline.",
+    "empty": "Start a conversation with support",
+    "retry": "Retry",
+    "load_error": "Could not load messages."
   },
   "complaint": {
     "title": "Register Complaint",
