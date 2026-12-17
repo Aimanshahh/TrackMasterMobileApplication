@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-const String baseUrl = "http://45.85.147.132/api";
+const String baseUrl = "http://45.84.138.70/api";
 
 List<dynamic> extractDevices(dynamic raw) {
   List<dynamic> devices = [];

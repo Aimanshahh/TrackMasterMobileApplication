@@ -8,7 +8,7 @@ class ApiConstants {
   ApiConstants._();
 
   // ─── Base ──────────────────────────────────────────────────────────────────
-  static const String baseUrl = 'http://45.85.147.132/api';
+  static const String baseUrl = 'http://45.84.138.70/api';
 
   // ─── Auth ──────────────────────────────────────────────────────────────────
   static const String login = '/signin';
@@ -40,6 +40,11 @@ class ApiConstants {
   static const String addAlert = '/add_alert';
   static const String editAlert = '/edit_alert';
   static const String destroyAlert = '/destroy_alert';
+
+  // ─── Support live chat (customer <-> support) ──────────────────────────────
+  // Auth: `user_api_hash` is sent as a QUERY parameter on every call.
+  static const String chatSend = '/v2/customer/chat/send';
+  static const String chatThread = '/v2/customer/chat/thread';
 
   // ─── Fuel Prices ───────────────────────────────────────────────────────────
   static const String fuelPrices = '/fuel-prices';

@@ -3,7 +3,9 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:track_master/constants/app_colors.dart';
+import 'package:track_master/navigations/nav.dart';
 import 'package:track_master/screens/chat/components/chat_grid_card.dart';
+import 'package:track_master/screens/chat/live_chat/screen.dart';
 import 'package:track_master/utils/size_config.dart';
 import 'package:track_master/utils/app_snackbar.dart';
 
@@ -50,11 +52,7 @@ class ChatGrid extends StatelessWidget {
           icon: "assets/icons/chat/msg.png",
           title: "chat_screen.live_chat".tr(),
           iconColor: AppColors.referEmailBlue,
-          onTap: () => _launch(
-            context,
-            "https://trackmaster.com.pk",
-            "chat_screen.err_live_chat".tr(),
-          ),
+          onTap: () => Nav.to(const LiveChatScreen()),
         ),
         ChatGridCard(
           icon: "assets/icons/chat/whatsApp.png",
