@@ -251,8 +251,14 @@ class _InputBar extends StatelessWidget {
               maxLines: 4,
               maxLength: SupportChatService.maxMessageLength,
               textInputAction: TextInputAction.newline,
+              cursorColor: AppColors.kPrimary,
+              style: const TextStyle(
+                color: AppColors.kBlack,
+                fontSize: 15,
+              ),
               decoration: InputDecoration(
                 hintText: 'chat_screen.type_message'.tr(),
+                hintStyle: const TextStyle(color: AppColors.kgrey),
                 counterText: '',
                 filled: true,
                 fillColor: AppColors.kGreyFillColor,
