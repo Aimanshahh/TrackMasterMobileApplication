@@ -1,0 +1,816 @@
+From ee2c4f500befe8662526fd81ec6c061ee4b5218a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 08:14:48 +0000
+Subject: [PATCH] Add support live chat (polling + FCM) and switch portal to
+ 45.84.138.70
+
+---
+ assets/translations/en.json                  |   5 +-
+ assets/translations/ur.json                  |   5 +-
+ lib/constants/api_constants.dart             |   7 +-
+ lib/models/chat/chat_message_model.dart      |  62 ++++
+ lib/providers/alerts_provider.dart           |  12 +
+ lib/providers/support_chat_provider.dart     | 193 ++++++++++++
+ lib/screens/chat/components/chat_grid.dart   |   8 +-
+ lib/screens/chat/live_chat/screen.dart       | 290 +++++++++++++++++++
+ lib/services/background_service_manager.dart |   2 +-
+ lib/services/support_chat_service.dart       |  73 +++++
+ test_parking.dart                            |   2 +-
+ 11 files changed, 649 insertions(+), 10 deletions(-)
+ create mode 100644 lib/models/chat/chat_message_model.dart
+ create mode 100644 lib/providers/support_chat_provider.dart
+ create mode 100644 lib/screens/chat/live_chat/screen.dart
+ create mode 100644 lib/services/support_chat_service.dart
+
+diff --git a/assets/translations/en.json b/assets/translations/en.json
+index 766bc90..ad0865b 100644
+--- a/assets/translations/en.json
++++ b/assets/translations/en.json
+@@ -450,7 +450,10 @@
+     "err_live_chat": "Could not open website for Live Chat.",
+     "err_whatsapp": "Could not open WhatsApp. Make sure it is installed.",
+     "err_email": "Could not launch email client.",
+-    "err_hotline": "Could not launch phone dialer for Support Hotline."
++    "err_hotline": "Could not launch phone dialer for Support Hotline.",
++    "empty": "Start a conversation with support",
++    "retry": "Retry",
++    "load_error": "Could not load messages."
+   },
+   "complaint": {
+     "title": "Register Complaint",
+diff --git a/assets/translations/ur.json b/assets/translations/ur.json
+index 1130f8e..e567198 100644
+--- a/assets/translations/ur.json
++++ b/assets/translations/ur.json
+@@ -457,7 +457,10 @@
+     "err_live_chat": "لائیو چیٹ کے لیے ویب سائٹ نہیں کھل سکی۔",
+     "err_whatsapp": "واٹس ایپ نہیں کھل سکا۔ یقینی بنائیں کہ یہ انسٹال ہے۔",
+     "err_email": "ای میل کلائنٹ چالو نہیں ہو سکا۔",
+-    "err_hotline": "سپورٹ ہاٹ لائن کے لیے فون ڈائلر چالو نہیں ہو سکا۔"
++    "err_hotline": "سپورٹ ہاٹ لائن کے لیے فون ڈائلر چالو نہیں ہو سکا۔",
++    "empty": "سپورٹ کے ساتھ گفتگو شروع کریں",
++    "retry": "دوبارہ کوشش کریں",
++    "load_error": "پیغامات لوڈ نہیں ہو سکے۔"
+   },
+   "complaint": {
+     "title": "شکایت درج کریں",
+diff --git a/lib/constants/api_constants.dart b/lib/constants/api_constants.dart
+index a80ba21..917430f 100644
+--- a/lib/constants/api_constants.dart
++++ b/lib/constants/api_constants.dart
+@@ -8,7 +8,7 @@ class ApiConstants {
+   ApiConstants._();
+ 
+   // ─── Base ──────────────────────────────────────────────────────────────────
+-  static const String baseUrl = 'http://45.85.147.132/api';
++  static const String baseUrl = 'http://45.84.138.70/api';
+ 
+   // ─── Auth ──────────────────────────────────────────────────────────────────
+   static const String login = '/signin';
+@@ -41,6 +41,11 @@ class ApiConstants {
+   static const String editAlert = '/edit_alert';
+   static const String destroyAlert = '/destroy_alert';
+ 
++  // ─── Support live chat (customer <-> support) ──────────────────────────────
++  // Auth: `user_api_hash` is sent as a QUERY parameter on every call.
++  static const String chatSend = '/v2/customer/chat/send';
++  static const String chatThread = '/v2/customer/chat/thread';
++
+   // ─── Fuel Prices ───────────────────────────────────────────────────────────
+   static const String fuelPrices = '/fuel-prices';
+ 
+diff --git a/lib/models/chat/chat_message_model.dart b/lib/models/chat/chat_message_model.dart
+new file mode 100644
+index 0000000..a765aad
+--- /dev/null
++++ b/lib/models/chat/chat_message_model.dart
+@@ -0,0 +1,62 @@
++/// A single message in the customer <-> support thread.
++class ChatMessageModel {
++  const ChatMessageModel({
++    required this.id,
++    required this.senderType,
++    required this.senderName,
++    required this.body,
++    required this.createdAt,
++    this.readAt,
++  });
++
++  final int id;
++
++  /// `customer` or `agent`.
++  final String senderType;
++  final String senderName;
++  final String body;
++  final String createdAt;
++  final String? readAt;
++
++  bool get isCustomer => senderType == 'customer';
++
++  factory ChatMessageModel.fromMap(Map<String, dynamic> map) {
++    return ChatMessageModel(
++      id: _asInt(map['id']),
++      senderType: (map['sender_type'] ?? '').toString(),
++      senderName: (map['sender_name'] ?? '').toString(),
++      body: (map['body'] ?? '').toString(),
++      createdAt: (map['created_at'] ?? '').toString(),
++      readAt: map['read_at']?.toString(),
++    );
++  }
++
++  static int _asInt(dynamic v) {
++    if (v is int) return v;
++    return int.tryParse(v?.toString() ?? '') ?? 0;
++  }
++}
++
++/// Parsed response of GET /v2/customer/chat/thread.
++class ChatThreadResponse {
++  const ChatThreadResponse({required this.messages, required this.lastId});
++
++  final List<ChatMessageModel> messages;
++  final int lastId;
++
++  factory ChatThreadResponse.fromMap(Map<String, dynamic> map) {
++    final dynamic raw = map['messages'];
++    final List<ChatMessageModel> messages = <ChatMessageModel>[];
++    if (raw is List) {
++      for (final dynamic item in raw) {
++        if (item is Map) {
++          messages.add(ChatMessageModel.fromMap(item.cast<String, dynamic>()));
++        }
++      }
++    }
++    return ChatThreadResponse(
++      messages: messages,
++      lastId: ChatMessageModel._asInt(map['last_id']),
++    );
++  }
++}
+diff --git a/lib/providers/alerts_provider.dart b/lib/providers/alerts_provider.dart
+index 204e88a..acf72bd 100644
+--- a/lib/providers/alerts_provider.dart
++++ b/lib/providers/alerts_provider.dart
+@@ -7,6 +7,8 @@ import 'package:flutter_background_service/flutter_background_service.dart';
+ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+ import 'package:flutter_tts/flutter_tts.dart';
+ import 'package:track_master/models/event_model.dart';
++import 'package:track_master/navigations/nav.dart';
++import 'package:track_master/screens/chat/live_chat/screen.dart';
+ import 'package:track_master/prefs/shared_preference_service.dart';
+ import 'package:track_master/services/event_service.dart';
+ import 'package:track_master/services/event_notification_tracker.dart';
+@@ -255,6 +257,10 @@ class AlertsProvider extends ChangeNotifier {
+           '${message.messageId}',
+         );
+ 
++        if (message.data['type'] == 'support_chat') {
++          Nav.to(const LiveChatScreen());
++          return;
++        }
+         fetchEvents();
+       });
+ 
+@@ -267,6 +273,12 @@ class AlertsProvider extends ChangeNotifier {
+           'via notification click',
+         );
+ 
++        if (initialMessage.data['type'] == 'support_chat') {
++          WidgetsBinding.instance.addPostFrameCallback(
++            (_) => Nav.to(const LiveChatScreen()),
++          );
++          return;
++        }
+         fetchEvents();
+       }
+     } catch (e) {
+diff --git a/lib/providers/support_chat_provider.dart b/lib/providers/support_chat_provider.dart
+new file mode 100644
+index 0000000..9ec9d10
+--- /dev/null
++++ b/lib/providers/support_chat_provider.dart
+@@ -0,0 +1,193 @@
++import 'dart:async';
++
++import 'package:firebase_messaging/firebase_messaging.dart';
++import 'package:flutter/widgets.dart';
++import 'package:track_master/models/chat/chat_message_model.dart';
++import 'package:track_master/services/firebase_messaging_service.dart';
++import 'package:track_master/services/support_chat_service.dart';
++import 'package:track_master/utils/app_exception.dart';
++import 'package:track_master/utils/app_logger.dart';
++
++enum SupportChatStatus { loading, ready, error }
++
++/// State + polling for the support live chat screen.
++///
++/// Created by the screen (not globally) so that polling lives exactly as long
++/// as the screen is on stack: timer is cancelled on dispose and while the app
++/// is backgrounded, and restarted on resume.
++class SupportChatProvider extends ChangeNotifier with WidgetsBindingObserver {
++  SupportChatProvider() {
++    WidgetsBinding.instance.addObserver(this);
++    _listenForPush();
++    loadInitial();
++  }
++
++  static const String _tag = 'SupportChatProvider';
++  static const Duration _pollInterval = Duration(seconds: 12);
++
++  final SupportChatService _service = SupportChatService.instance;
++
++  /// Oldest first. The UI renders it reversed (newest at the bottom).
++  final List<ChatMessageModel> _messages = <ChatMessageModel>[];
++  final Set<int> _ids = <int>{};
++
++  SupportChatStatus status = SupportChatStatus.loading;
++  String? errorMessage;
++  bool isSending = false;
++
++  int _lastId = 0;
++  bool _polling = false;
++  bool _disposed = false;
++  Timer? _timer;
++  StreamSubscription<RemoteMessage>? _onMessageSub;
++  StreamSubscription<RemoteMessage>? _onOpenedSub;
++
++  List<ChatMessageModel> get messages => List.unmodifiable(_messages);
++  bool get isEmpty => _messages.isEmpty;
++
++  // ─── Loading ───────────────────────────────────────────────────────────────
++
++  Future<void> loadInitial() async {
++    status = SupportChatStatus.loading;
++    errorMessage = null;
++    _safeNotify();
++    try {
++      final ChatThreadResponse res = await _service.fetchThread(afterId: 0);
++      _messages.clear();
++      _ids.clear();
++      _lastId = 0;
++      _merge(res);
++      status = SupportChatStatus.ready;
++      _startTimer();
++    } on AppException catch (e) {
++      errorMessage = e.message;
++      status = SupportChatStatus.error;
++    } catch (e) {
++      AppLogger.e('[$_tag] loadInitial failed: $e');
++      errorMessage = 'Something went wrong. Please try again.';
++      status = SupportChatStatus.error;
++    }
++    _safeNotify();
++  }
++
++  /// Fetches only messages newer than [_lastId]. Safe to call any time.
++  Future<void> poll() async {
++    if (_polling || _disposed || status != SupportChatStatus.ready) return;
++    _polling = true;
++    try {
++      final ChatThreadResponse res =
++          await _service.fetchThread(afterId: _lastId);
++      if (_merge(res)) _safeNotify();
++    } catch (e) {
++      // Background polls fail silently; the next tick retries.
++      AppLogger.w('[$_tag] poll failed: $e');
++    } finally {
++      _polling = false;
++    }
++  }
++
++  /// Appends only unseen messages (matched by id). Returns true if changed.
++  bool _merge(ChatThreadResponse res) {
++    bool changed = false;
++    for (final ChatMessageModel m in res.messages) {
++      if (_ids.add(m.id)) {
++        _messages.add(m);
++        changed = true;
++      }
++    }
++    _messages.sort((a, b) => a.id.compareTo(b.id));
++    if (res.lastId > _lastId) _lastId = res.lastId;
++    return changed;
++  }
++
++  // ─── Sending ───────────────────────────────────────────────────────────────
++
++  /// Returns null on success, or an error message to show.
++  Future<String?> send(String raw) async {
++    final String text = raw.trim();
++    if (text.isEmpty || isSending) return null;
++    if (text.length > SupportChatService.maxMessageLength) {
++      return 'Message is too long (max '
++          '${SupportChatService.maxMessageLength} characters).';
++    }
++
++    isSending = true;
++    _safeNotify();
++    try {
++      final ChatMessageModel sent = await _service.sendMessage(text);
++      if (_ids.add(sent.id)) {
++        _messages.add(sent);
++        _messages.sort((a, b) => a.id.compareTo(b.id));
++      }
++      if (status != SupportChatStatus.ready) status = SupportChatStatus.ready;
++      isSending = false;
++      _safeNotify();
++      _startTimer();
++      unawaited(poll()); // sync right away
++      return null;
++    } on AppException catch (e) {
++      isSending = false;
++      _safeNotify();
++      return e.message;
++    } catch (e) {
++      AppLogger.e('[$_tag] send failed: $e');
++      isSending = false;
++      _safeNotify();
++      return 'Message could not be sent. Please try again.';
++    }
++  }
++
++  // ─── Polling timer / lifecycle ─────────────────────────────────────────────
++
++  void _startTimer() {
++    _timer?.cancel();
++    if (_disposed) return;
++    _timer = Timer.periodic(_pollInterval, (_) => poll());
++  }
++
++  void _stopTimer() {
++    _timer?.cancel();
++    _timer = null;
++  }
++
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    if (state == AppLifecycleState.resumed) {
++      if (status == SupportChatStatus.ready) {
++        poll();
++        _startTimer();
++      }
++    } else if (state == AppLifecycleState.paused) {
++      _stopTimer();
++    }
++  }
++
++  // ─── FCM ───────────────────────────────────────────────────────────────────
++
++  void _listenForPush() {
++    bool isChat(RemoteMessage m) => m.data['type'] == 'support_chat';
++    final FirebaseMessagingService fcm = FirebaseMessagingService.instance;
++    _onMessageSub = fcm.onMessage.listen((m) {
++      if (isChat(m)) poll();
++    });
++    _onOpenedSub = fcm.onMessageOpenedApp.listen((m) {
++      if (isChat(m)) poll();
++    });
++  }
++
++  // ─── Helpers ───────────────────────────────────────────────────────────────
++
++  void _safeNotify() {
++    if (!_disposed) notifyListeners();
++  }
++
++  @override
++  void dispose() {
++    _disposed = true;
++    _stopTimer();
++    _onMessageSub?.cancel();
++    _onOpenedSub?.cancel();
++    WidgetsBinding.instance.removeObserver(this);
++    super.dispose();
++  }
++}
+diff --git a/lib/screens/chat/components/chat_grid.dart b/lib/screens/chat/components/chat_grid.dart
+index d2da5f7..1d92ca3 100644
+--- a/lib/screens/chat/components/chat_grid.dart
++++ b/lib/screens/chat/components/chat_grid.dart
+@@ -3,7 +3,9 @@ import 'package:easy_localization/easy_localization.dart';
+ import 'package:flutter/material.dart';
+ import 'package:url_launcher/url_launcher.dart';
+ import 'package:track_master/constants/app_colors.dart';
++import 'package:track_master/navigations/nav.dart';
+ import 'package:track_master/screens/chat/components/chat_grid_card.dart';
++import 'package:track_master/screens/chat/live_chat/screen.dart';
+ import 'package:track_master/utils/size_config.dart';
+ import 'package:track_master/utils/app_snackbar.dart';
+ 
+@@ -50,11 +52,7 @@ class ChatGrid extends StatelessWidget {
+           icon: "assets/icons/chat/msg.png",
+           title: "chat_screen.live_chat".tr(),
+           iconColor: AppColors.referEmailBlue,
+-          onTap: () => _launch(
+-            context,
+-            "https://trackmaster.com.pk",
+-            "chat_screen.err_live_chat".tr(),
+-          ),
++          onTap: () => Nav.to(const LiveChatScreen()),
+         ),
+         ChatGridCard(
+           icon: "assets/icons/chat/whatsApp.png",
+diff --git a/lib/screens/chat/live_chat/screen.dart b/lib/screens/chat/live_chat/screen.dart
+new file mode 100644
+index 0000000..0183a9a
+--- /dev/null
++++ b/lib/screens/chat/live_chat/screen.dart
+@@ -0,0 +1,290 @@
++import 'package:easy_localization/easy_localization.dart';
++import 'package:flutter/material.dart';
++import 'package:provider/provider.dart';
++import 'package:track_master/animations/zoom_tap_widget.dart';
++import 'package:track_master/constants/app_colors.dart';
++import 'package:track_master/models/chat/chat_message_model.dart';
++import 'package:track_master/navigations/nav.dart';
++import 'package:track_master/providers/support_chat_provider.dart';
++import 'package:track_master/services/support_chat_service.dart';
++import 'package:track_master/utils/app_snackbar.dart';
++
++/// Support & Services -> Live Chat. One-on-one chat with TrackMaster support.
++class LiveChatScreen extends StatelessWidget {
++  const LiveChatScreen({super.key});
++
++  @override
++  Widget build(BuildContext context) {
++    return ChangeNotifierProvider<SupportChatProvider>(
++      create: (_) => SupportChatProvider(),
++      child: const _LiveChatView(),
++    );
++  }
++}
++
++class _LiveChatView extends StatefulWidget {
++  const _LiveChatView();
++
++  @override
++  State<_LiveChatView> createState() => _LiveChatViewState();
++}
++
++class _LiveChatViewState extends State<_LiveChatView> {
++  final TextEditingController _controller = TextEditingController();
++  final ScrollController _scroll = ScrollController();
++
++  @override
++  void dispose() {
++    _controller.dispose();
++    _scroll.dispose();
++    super.dispose();
++  }
++
++  Future<void> _send() async {
++    final SupportChatProvider p = context.read<SupportChatProvider>();
++    final String text = _controller.text;
++    if (text.trim().isEmpty) return;
++    final String? error = await p.send(text);
++    if (!mounted) return;
++    if (error != null) {
++      AppSnackbar.error(context, error);
++    } else {
++      _controller.clear();
++      if (_scroll.hasClients) _scroll.jumpTo(0);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final SupportChatProvider p = context.watch<SupportChatProvider>();
++
++    return Scaffold(
++      backgroundColor: AppColors.kAppBackground,
++      appBar: AppBar(
++        backgroundColor: AppColors.kAppBackground,
++        surfaceTintColor: Colors.transparent,
++        elevation: 0,
++        centerTitle: true,
++        automaticallyImplyLeading: false,
++        leading: ZoomTapWidget(
++          onTap: () => Nav.back(),
++          child: const Icon(
++            Icons.arrow_back_ios_new_rounded,
++            color: AppColors.kBlack,
++            size: 20,
++          ),
++        ),
++        title: Text(
++          'chat_screen.live_chat'.tr(),
++          style: const TextStyle(
++            fontSize: 20,
++            fontWeight: FontWeight.w700,
++            color: AppColors.kBlack,
++          ),
++        ),
++      ),
++      body: SafeArea(
++        child: Column(
++          children: [
++            Expanded(child: _buildBody(p)),
++            _InputBar(
++              controller: _controller,
++              sending: p.isSending,
++              onSend: _send,
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++
++  Widget _buildBody(SupportChatProvider p) {
++    switch (p.status) {
++      case SupportChatStatus.loading:
++        return const Center(
++          child: CircularProgressIndicator(color: AppColors.kPrimary),
++        );
++      case SupportChatStatus.error:
++        return Center(
++          child: Padding(
++            padding: const EdgeInsets.all(24),
++            child: Column(
++              mainAxisSize: MainAxisSize.min,
++              children: [
++                const Icon(Icons.wifi_off_rounded,
++                    size: 40, color: AppColors.kgrey),
++                const SizedBox(height: 12),
++                Text(
++                  p.errorMessage ?? 'chat_screen.load_error'.tr(),
++                  textAlign: TextAlign.center,
++                  style: const TextStyle(color: AppColors.kgreydark),
++                ),
++                const SizedBox(height: 16),
++                ElevatedButton(
++                  style: ElevatedButton.styleFrom(
++                    backgroundColor: AppColors.kPrimary,
++                    foregroundColor: AppColors.kWhite,
++                  ),
++                  onPressed: p.loadInitial,
++                  child: Text('chat_screen.retry'.tr()),
++                ),
++              ],
++            ),
++          ),
++        );
++      case SupportChatStatus.ready:
++        if (p.isEmpty) {
++          return Center(
++            child: Text(
++              'chat_screen.empty'.tr(),
++              style: const TextStyle(color: AppColors.kgreydark, fontSize: 15),
++            ),
++          );
++        }
++        final List<ChatMessageModel> items = p.messages.reversed.toList();
++        return ListView.builder(
++          controller: _scroll,
++          reverse: true,
++          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
++          itemCount: items.length,
++          itemBuilder: (_, i) => _Bubble(message: items[i]),
++        );
++    }
++  }
++}
++
++class _Bubble extends StatelessWidget {
++  const _Bubble({required this.message});
++  final ChatMessageModel message;
++
++  @override
++  Widget build(BuildContext context) {
++    final bool mine = message.isCustomer;
++    return Align(
++      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
++      child: Container(
++        margin: const EdgeInsets.symmetric(vertical: 4),
++        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
++        constraints:
++            BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
++        decoration: BoxDecoration(
++          color: mine ? AppColors.kPrimary : AppColors.kGreyFillColor,
++          borderRadius: BorderRadius.only(
++            topLeft: const Radius.circular(16),
++            topRight: const Radius.circular(16),
++            bottomLeft: Radius.circular(mine ? 16 : 4),
++            bottomRight: Radius.circular(mine ? 4 : 16),
++          ),
++        ),
++        child: Column(
++          crossAxisAlignment:
++              mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
++          children: [
++            if (!mine)
++              Padding(
++                padding: const EdgeInsets.only(bottom: 2),
++                child: Text(
++                  message.senderName.isEmpty ? 'Support' : message.senderName,
++                  style: const TextStyle(
++                    fontSize: 11,
++                    fontWeight: FontWeight.w700,
++                    color: AppColors.kgreydark,
++                  ),
++                ),
++              ),
++            Text(
++              message.body,
++              style: TextStyle(
++                fontSize: 15,
++                color: mine ? AppColors.kWhite : AppColors.kBlack,
++              ),
++            ),
++            const SizedBox(height: 4),
++            Text(
++              _time(message.createdAt),
++              style: TextStyle(
++                fontSize: 10,
++                color: mine
++                    ? AppColors.kWhite.withValues(alpha: 0.8)
++                    : AppColors.kgrey,
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++
++  /// "2026-12-16 10:10:44" -> "10:10". Falls back to the raw string.
++  String _time(String s) {
++    final List<String> parts = s.split(' ');
++    if (parts.length == 2 && parts[1].length >= 5) return parts[1].substring(0, 5);
++    return s;
++  }
++}
++
++class _InputBar extends StatelessWidget {
++  const _InputBar({
++    required this.controller,
++    required this.sending,
++    required this.onSend,
++  });
++
++  final TextEditingController controller;
++  final bool sending;
++  final VoidCallback onSend;
++
++  @override
++  Widget build(BuildContext context) {
++    return Container(
++      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
++      decoration: const BoxDecoration(
++        color: AppColors.kWhite,
++        border: Border(top: BorderSide(color: AppColors.kLightGreyBorder)),
++      ),
++      child: Row(
++        children: [
++          Expanded(
++            child: TextField(
++              controller: controller,
++              minLines: 1,
++              maxLines: 4,
++              maxLength: SupportChatService.maxMessageLength,
++              textInputAction: TextInputAction.newline,
++              decoration: InputDecoration(
++                hintText: 'chat_screen.type_message'.tr(),
++                counterText: '',
++                filled: true,
++                fillColor: AppColors.kGreyFillColor,
++                contentPadding:
++                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
++                border: OutlineInputBorder(
++                  borderRadius: BorderRadius.circular(22),
++                  borderSide: BorderSide.none,
++                ),
++              ),
++            ),
++          ),
++          const SizedBox(width: 6),
++          sending
++              ? const Padding(
++                  padding: EdgeInsets.all(12),
++                  child: SizedBox(
++                    width: 22,
++                    height: 22,
++                    child: CircularProgressIndicator(
++                      strokeWidth: 2.5,
++                      color: AppColors.kPrimary,
++                    ),
++                  ),
++                )
++              : IconButton(
++                  onPressed: onSend,
++                  icon: const Icon(Icons.send_rounded, color: AppColors.kPrimary),
++                  tooltip: 'chat_screen.send'.tr(),
++                ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/lib/services/background_service_manager.dart b/lib/services/background_service_manager.dart
+index 7071718..1fa3338 100644
+--- a/lib/services/background_service_manager.dart
++++ b/lib/services/background_service_manager.dart
+@@ -25,7 +25,7 @@ class BackgroundServiceManager {
+   // EXISTING EVENT SERVICE
+   // ============================================================
+ 
+-  static const String _apiBaseUrl = 'http://45.85.147.132/api';
++  static const String _apiBaseUrl = 'http://45.84.138.70/api';
+ 
+   static const String _foregroundChannelId = 'vehicle_service_foreground';
+ 
+diff --git a/lib/services/support_chat_service.dart b/lib/services/support_chat_service.dart
+new file mode 100644
+index 0000000..875b172
+--- /dev/null
++++ b/lib/services/support_chat_service.dart
+@@ -0,0 +1,73 @@
++import 'package:dio/dio.dart';
++import 'package:track_master/constants/api_constants.dart';
++import 'package:track_master/models/chat/chat_message_model.dart';
++import 'package:track_master/prefs/shared_preference_service.dart';
++import 'package:track_master/services/api_service.dart';
++import 'package:track_master/utils/app_exception.dart';
++import 'package:track_master/utils/app_logger.dart';
++
++/// Talks to the customer support chat endpoints.
++/// No UI or state here — called only by [SupportChatProvider].
++class SupportChatService {
++  SupportChatService._();
++
++  static final SupportChatService instance = SupportChatService._();
++
++  static const String _tag = 'SupportChatService';
++  static const int maxMessageLength = 2000;
++
++  String _hash() {
++    final String? hash = SharedPreferenceService.instance.getApiHash();
++    if (hash == null || hash.isEmpty) {
++      throw const AppException(
++        'Session expired. Please log in again.',
++        statusCode: 401,
++      );
++    }
++    return hash;
++  }
++
++  /// GET /v2/customer/chat/thread
++  ///
++  /// [afterId] = 0 on first load (last ~50 messages), then the previous
++  /// `last_id` to receive only new messages.
++  Future<ChatThreadResponse> fetchThread({
++    required int afterId,
++    bool markRead = true,
++  }) async {
++    final Map<String, dynamic> json = await ApiService.instance.get(
++      ApiConstants.chatThread,
++      queryParameters: <String, dynamic>{
++        'user_api_hash': _hash(),
++        'after_id': afterId,
++        'mark_read': markRead ? 1 : 0,
++      },
++    );
++
++    if (json['status'] != 1) {
++      throw AppException(
++        (json['message'] ?? 'Could not load messages.').toString(),
++      );
++    }
++    return ChatThreadResponse.fromMap(json);
++  }
++
++  /// POST /v2/customer/chat/send (form-urlencoded body, hash in query).
++  Future<ChatMessageModel> sendMessage(String message) async {
++    AppLogger.d('[$_tag] sendMessage()');
++    final Map<String, dynamic> json = await ApiService.instance.post(
++      ApiConstants.chatSend,
++      queryParameters: <String, dynamic>{'user_api_hash': _hash()},
++      data: <String, dynamic>{'message': message},
++      options: Options(contentType: Headers.formUrlEncodedContentType),
++    );
++
++    final dynamic data = json['data'];
++    if (json['status'] != 1 || data is! Map) {
++      throw AppException(
++        (json['message'] ?? 'Message could not be sent.').toString(),
++      );
++    }
++    return ChatMessageModel.fromMap(data.cast<String, dynamic>());
++  }
++}
+diff --git a/test_parking.dart b/test_parking.dart
+index 28648ba..0829164 100644
+--- a/test_parking.dart
++++ b/test_parking.dart
+@@ -1,7 +1,7 @@
+ import 'dart:convert';
+ import 'dart:io';
+ 
+-const String baseUrl = "http://45.85.147.132/api";
++const String baseUrl = "http://45.84.138.70/api";
+ 
+ List<dynamic> extractDevices(dynamic raw) {
+   List<dynamic> devices = [];
+-- 
+2.43.0
+

@@ -11,7 +11,7 @@ class ApiConstants {
   static const String baseUrl = 'http://45.84.138.70/api';
 
   // ─── Auth ──────────────────────────────────────────────────────────────────
-  static const String login = '/signin';
+  static const String login = '/login';
   static const String register = '/register';
 
   // ─── Devices ───────────────────────────────────────────────────────────────
