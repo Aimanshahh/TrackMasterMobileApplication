@@ -94,18 +94,12 @@ class FirebaseMessagingService {
         return;
       }
 
+      // /fcm_token identifies the user by user_api_hash, so a missing local
+      // user id no longer blocks registration. Cache it when we can.
       int? resolvedUserId = userId ?? prefs.getUserId();
-      resolvedUserId ??= await _fetchUserId();
-
-      if (resolvedUserId == null || resolvedUserId <= 0) {
-        AppLogger.w(
-          '[FirebaseMessagingService] User id unknown — '
-          'token not registered with server.',
-        );
-        return;
-      }
-
-      if (prefs.getUserId() != resolvedUserId) {
+      if (resolvedUserId != null &&
+          resolvedUserId > 0 &&
+          prefs.getUserId() != resolvedUserId) {
         await prefs.saveUserId(resolvedUserId);
       }
 
@@ -117,14 +111,8 @@ class FirebaseMessagingService {
         try {
           await ApiService.instance.post(
             ApiConstants.saveDeviceToken,
-            data: <String, dynamic>{
-              'user_id': resolvedUserId,
-              'token': token,
-              'platform': defaultTargetPlatform == TargetPlatform.android
-                  ? 'android'
-                  : 'ios',
-              'user_api_hash': hash,
-            },
+            queryParameters: <String, dynamic>{'user_api_hash': hash},
+            data: <String, dynamic>{'token': token},
           );
 
           AppLogger.i(

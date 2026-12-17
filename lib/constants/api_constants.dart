@@ -23,7 +23,8 @@ class ApiConstants {
   static const String updateUserProfile = '/update_user_profile';
 
   // ─── Push notifications ────────────────────────────────────────────────────
-  static const String saveDeviceToken = '/save-device-token';
+  // New portal has no /save-device-token; it uses the standard GPSWOX route.
+  static const String saveDeviceToken = '/fcm_token';
   static const String getUserData = '/get_user_data';
   static const String getReport = '/get_report';
   static const String getHistoryRoute = '/get_history';
